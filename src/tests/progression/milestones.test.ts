@@ -166,17 +166,22 @@ test('İkinci dükkân hazırlığı: yeterli serbest nakitle biter, sonraki aç
   assert.equal(claimCareerGoal(st, 'goal-ms-second-shop-prep', { hasOpenedBorsa: true }, 0).success, true);
   assert.equal(st.milestones!.shopOpenDiscountPct, 10);
 
+  // Açılış maliyeti main'deki tek teklif hesabından gelir (kurulum + depozito + ruhsat − indirim + kasa)
+  const cityId = eng.getState().tradeState!.shops[0].cityId ?? st.headquartersCityId!;
+  // Net değer kilometre taşı indirimleri kullanılmış say: önce o uygulanır, hedef ödülü sırada bekler (birleşmez)
+  st.cityExpansion = { milestonesEarned: 99, milestonesUsed: 99 };
+  const q = eng.getCityExpansionQuote(cityId, 'MANAV');
+  assert.equal(q.discountKind, 'MILESTONE');
+  assert.equal(q.milestoneDiscountSource, 'GOAL');
+  const before = q.baseSetupCost + q.cityRentDeposit + q.regionalPermitCost + q.initialLogisticsCost;
+  assert.ok(Math.abs(q.milestoneDiscount - before * 0.1) < 1, `%10 indirim: ${q.milestoneDiscount}`);
   const cashBefore = st.cash;
-  const r = eng.openShop({ shopType: 'MANAV', initialCashFloat: 0 });
-  assert.equal(r.success, true);
-  const full = 35_000 + 12_000; // MANAV kurulum + dekorasyon (tradeCatalog)
-  const spent = cashBefore - st.cash;
-  assert.ok(Math.abs(spent - full * 0.9) < 1, `indirimli ödendi: ${spent}`);
+  const r = eng.openShop({ shopType: 'MANAV', cityId } as never);
+  assert.equal(r.success, true, r.message);
+  assert.ok(Math.abs(cashBefore - st.cash - q.totalUpfrontCost) < 1, 'teklifteki tutar ödendi');
   assert.equal(st.milestones!.shopOpenDiscountPct, 0);
-
-  const c2 = st.cash;
-  assert.equal(eng.openShop({ shopType: 'MANAV', initialCashFloat: 0 }).success, true);
-  assert.ok(Math.abs(c2 - st.cash - full) < 1, 'ikinci açılışta indirim yok');
+  const q2 = eng.getCityExpansionQuote(cityId, 'MANAV');
+  assert.notEqual(q2.milestoneDiscountSource, 'GOAL', 'hedef ödülü indirimi bir kez kullanılır');
 });
 
 test('Sermaye hazırlığı hedefi dükkân yokken (paran çok olsa da) tamamlanmış sayılmaz', () => {

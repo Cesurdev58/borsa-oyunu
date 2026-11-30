@@ -35,7 +35,7 @@ export const AchievementsModal: React.FC<{
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[rgba(18,28,68,.55)] p-3 sm:p-4"
       onClick={onClose}
     >
-      <div onClick={(e) => e.stopPropagation()} className="g-rise w-full max-w-md max-h-[85vh] bg-white rounded-[24px] shadow-2xl flex flex-col overflow-hidden text-sm">
+      <div onClick={(e) => e.stopPropagation()} className="g-rise w-full max-w-md max-h-[85vh] bg-[var(--g-surface)] rounded-[24px] shadow-2xl flex flex-col overflow-hidden text-sm">
         <div className="g-hero rounded-none px-4 py-4 space-y-3 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">

@@ -29,6 +29,11 @@ import {
 } from '../EsnafAndTradePanel';
 
 export interface BuildingDetailActions extends Partial<EsnafAndTradeActionsProps> {
+  /** Dükkân/Şirket sekmelerindeki şehir seçicinin seçili şehri (yoksa merkez şehir). */
+  viewCityId?: import('../../../models/cities').CityId | null;
+  onChangeViewCity?: (cityId: import('../../../models/cities').CityId) => void;
+  /** "Ek geliştirmeler" bölümünden bir şehir hizmeti penceresini açar. */
+  onOpenCityService?: (id: import('../../../data/cityServices').CityServiceId) => void;
   /** Portföy yöneticisi (borsa otomasyonu, engine/AutoInvestEngine.ts) */
   onHirePortfolioManager?: () => void;
   onConfigureAutoInvest?: (params: { enabled?: boolean; reserve?: number }) => void;
@@ -116,5 +121,7 @@ export interface BuildingDetailContentProps extends BuildingDetailActions {
   buildingId: CityBuildingId;
   state: SimulationState;
   initialCompanySubTab?: 'OZET' | 'URETIM' | 'CALISANLAR' | 'FINANS' | 'GELISIM';
+  /** Şehir Mağazaları ekranından gelen "şu dükkânı şu bölümle aç" isteği (nonce her istekte değişir). */
+  manageRequest?: { shopId: string; tab?: 'ORDER_PRODUCT' | 'EDIT_PRICES' | 'MANAGE_STAFF' | 'UPGRADE_SHOP'; nonce: number } | null;
   onOpenBuilding?: (id: CityBuildingId) => void;
 }

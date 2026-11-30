@@ -12,7 +12,7 @@ import { ONBOARDING_VERSION, SHOP_CASH_KEEP, SHOP_COLLECT_MIN } from '../data/ga
 import type { SimulationState } from '../models/simulation';
 import { firstShopGateStatus } from './FirstShopGate';
 
-export type NavTabId = 'city' | 'market' | 'portfolio' | 'company' | 'news';
+export type NavTabId = 'city' | 'market' | 'portfolio' | 'company' | 'bank' | 'news';
 export type NavTabMode = 'active' | 'locked' | 'hidden';
 
 export interface NavTabStatus {
@@ -34,16 +34,21 @@ export function navTabStatuses(state: NavInput): Record<NavTabId, NavTabStatus> 
   const hasBought = (state.transactions ?? []).some((t) => t.type === 'BUY');
   const shops = personalShops(state).length;
   const hasCompany = state.playerCompany !== null && state.playerCompany !== undefined;
+  const companyOpen = hasCompany || Boolean(state.stageUnlocks?.stage2Entrepreneur);
 
   const news: NavTabStatus = hasBought || shops > 0 || hasCompany ? { mode: 'active' } : { mode: 'hidden' };
-  // Dükkân ve Şirket sekmeleri her zaman görünür; ilk dükkân / şirket kurulana kadar kilitlidir.
-  const portfolio: NavTabStatus =
-    shops > 0 || hasCompany
-      ? { mode: 'active' }
-      : { mode: 'locked', hint: gate.open ? 'İlk dükkânını şehirden açınca bu ekran açılır.' : 'Önce borsa görevlerini bitir, sonra ilk dükkânını aç.' };
-  const company: NavTabStatus = hasCompany
+  // Banka (para taşıma, kredi, işlem defteri) ilk hisse alınınca Haberler ile birlikte görünür.
+  const bank: NavTabStatus = news;
+  const portfolio: NavTabStatus = gate.open
     ? { mode: 'active' }
-    : { mode: 'locked', hint: 'Şirketini kurunca bu ekran açılır.' };
+    : hasBought
+      ? { mode: 'locked', hint: 'Borsa görevlerini bitirince ilk dükkânını açabilirsin.' }
+      : { mode: 'hidden' };
+  const company: NavTabStatus = companyOpen
+    ? { mode: 'active' }
+    : gate.open || shops > 0
+      ? { mode: 'locked', hint: 'Dükkânların büyüyüp şirketleşme şartlarına ulaşınca kullanılabilir.' }
+      : { mode: 'hidden' };
 
   return {
     city: { mode: 'active' },
@@ -51,6 +56,7 @@ export function navTabStatuses(state: NavInput): Record<NavTabId, NavTabStatus> 
     news,
     portfolio,
     company,
+    bank,
   };
 }
 

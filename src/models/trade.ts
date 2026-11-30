@@ -142,6 +142,8 @@ export interface ProcurementOrder {
   createdDay: number;
   estimatedArrivalDay: number;
   actualArrivalDay: number | null;
+  /** Şehir/mesafe lojistiği: nakliyenin kaç TL'si şehir çarpanından geldi (iz sürmek için) */
+  logisticsSurcharge?: number;
   targetDestinationType: 'WAREHOUSE' | 'SHOP';
   targetDestinationId: string;
   targetDestinationNameTR: string;
@@ -214,6 +216,8 @@ export interface Warehouse {
   dailyStorageCostPerUnit: number;
   spoilageProtectionFactor: number; // 1.0 = normal, 0.5 = soğuk hava deposu (%50 daha az fire)
   batches: InventoryBatch[];
+  /** Depo hangi şehirde? (yoksa merkez depodur; şehir lojistik indirimi vermez) */
+  cityId?: string;
 }
 
 export interface ProductionOrder {
@@ -389,11 +393,30 @@ export interface ShopLiveDay {
   carry: Record<string, number>;
 }
 
+/** Dükkân Yıldızı'nın 4 sütunu (engine/ShopRatingEngine.ts) */
+export type ShopRatingPillar = 'VARIETY' | 'PRICE' | 'STOCK' | 'SERVICE';
+
+/** Gün sonunda üretilen müşteri yorumu (yalnızca görsel; ekonomiyi değiştirmez). */
+export interface ShopCustomerReview {
+  id: string;
+  day: number;
+  authorName: string;
+  stars: 1 | 2 | 3 | 4 | 5;
+  pillar: ShopRatingPillar;
+  textTR: string;
+  actionHint?: 'RESTOCK' | 'PRICE' | 'STAFF' | 'UPGRADE';
+}
+
 export interface ShopInstance {
   shopId: string;
   shopType: ShopType;
   nameTR: string;
   cityBlockId: string;
+  /**
+   * Dükkânın bulunduğu il (Türkiye haritası). Eski kayıtlarda yoktur: migration oyuncunun seçtiği
+   * merkez şehri atar (engine/CityMigration.ts). Yeni dükkânlar açılırken her zaman doldurulur.
+   */
+  cityId?: import('./cities').CityId;
   level: 1 | 2 | 3 | 4 | 5;
   openedDay: number;
   isCompanyBranch: boolean;
@@ -431,6 +454,8 @@ export interface ShopInstance {
   cargoContract?: boolean;
   /** Gün içinde biriken canlı satış (açık saatlere yayılır; eski kayıtlarda yoktur) */
   live?: ShopLiveDay;
+  /** Son müşteri yorumları (en çok SHOP_REVIEWS_MAX; eski kayıtlarda yoktur = boş) */
+  recentReviews?: ShopCustomerReview[];
   todayWalkInCustomers: number;
   todayServedCustomers: number;
   todayUnmetCustomerDemand: number;

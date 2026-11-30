@@ -8,8 +8,10 @@
 
 import { trackMilestonesDayClose } from './Milestones';
 import * as Achievements from './Achievements';
-import { effectiveRealMinutesPerGameDay } from './TempoRules';
-import { OFFLINE_MAX_COUNTED_HOURS, offlineCredit, offlineDanger, type OfflinePause } from './OfflineProgress';
+import { offlineDanger, type OfflinePause } from './OfflineProgress';
+import { syncMilestoneDiscounts } from './CityExpansionQuote';
+import { isCitySelectionPending } from './CityMigration';
+import { effectiveRealMinutesPerGameDay, maxOfflineGameDays } from './TempoRules';
 import * as DecisionEventEngine from './DecisionEventEngine';
 import * as AutoInvestEngine from './AutoInvestEngine';
 import * as CityServices from './CityServices';
@@ -64,8 +66,12 @@ import type {
 import { CompanyWallet } from './CompanyWallet';
 import { buildDayReport, markRecordDay } from './DayReportEngine';
 import { stepWorldEvents } from './WorldEventEngine';
+import { completeShopsDay } from './ShopSales';
 
 export function closeCurrentDay(engine: SimulationEngine, expectedDayToClose?: number): DailyLogEntry {
+    if (isCitySelectionPending(engine.state)) {
+      return engine.state.dailyLogs[engine.state.dailyLogs.length - 1];
+    }
     if (
       typeof expectedDayToClose === 'number' &&
       engine.state.day !== expectedDayToClose
@@ -92,6 +98,17 @@ export function closeCurrentDay(engine: SimulationEngine, expectedDayToClose?: n
       engine.processPendingOrders();
       engine.state.marketSession = prevSession;
     }
+
+    // 0B. Biten günün kalan dükkân satışı (Faz 3.4): canlı oynanan günle aynı koşullarda satılır —
+    // günün kendi makrosu, olayları ve mevsimiyle; yeni gelen maldan ve gün sonu firesinden ÖNCE.
+    // Eskiden hızlı ilerletmede bütün gün, ertesi günün koşullarıyla ve ertesi gün gelecek mal rafa
+    // konduktan sonra satılıyordu (manav/markette %2–10 fark). Canlı oyunda gün zaten bitmişse etkisizdir.
+    completeShopsDay(
+      engine.state,
+      Math.min(engine.state.minutesIntoCurrentDay, GameClockEngine.MINUTES_PER_GAME_DAY),
+      GameClockEngine.INTRADAY_SUBSTEP_MINUTES,
+      GameClockEngine.MINUTES_PER_GAME_DAY
+    );
 
     // 1. Yeni Gün Başlangıcı ve Saat Sıfırlaması (00:00)
     engine.state.day += 1;
@@ -317,8 +334,11 @@ export function closeCurrentDay(engine: SimulationEngine, expectedDayToClose?: n
     if (wealthMsg) engine.pendingDailyActions.push(`[Vergi] ${wealthMsg}`);
 
     // 5C. Karar kartları: ertelenmiş ödemeler, süresi geçen kart, yeni olay
-    for (const msg of DecisionEventEngine.onDayClosed(engine.state, engine.getReservedCash())) {
-      engine.pendingDailyActions.push(`[Karar] ${msg}`);
+    // Çevrimdışıyken atlanır: kartlar yalnızca oyuncu aktif oynarken çıkar ve süresi dolan kart cezası kesilmez.
+    if (!engine.isOfflineProcessing) {
+      for (const msg of DecisionEventEngine.onDayClosed(engine.state, engine.getReservedCash())) {
+        engine.pendingDailyActions.push(`[Karar] ${msg}`);
+      }
     }
 
     const todayTradeSummary = engine.state.tradeState?.todaySummary;
@@ -661,6 +681,8 @@ export function closeCurrentDay(engine: SimulationEngine, expectedDayToClose?: n
     };
 
     // 16. Gün sonu raporu (yalnızca gösterim)
+    // Net değer kilometre taşını geçtiyse açılış indirimi hakkı kalıcı kaydedilir (sonradan düşse de kaybolmaz)
+    syncMilestoneDiscounts(engine.state);
     engine.state.lastDayReport = buildDayReport(engine.state, currentDay - 1, {
       dividends: dividendsReceivedToday,
       holdingIncome: holdingSynergyReceivedToday,
@@ -693,7 +715,12 @@ export function processOfflineProgress(engine: SimulationEngine, lastTimestampIS
       effectiveCurrentISO
     );
 
-    if (!parsedDiff.valid) {
+    // Merkez şehir seçilmeden çevrimdışı ilerleme başlamaz (eski kayıtların şehir geçişi)
+    if (isCitySelectionPending(engine.state)) {
+      warnings.push('Merkez şehir seçimi bekleniyor; çevrimdışı ilerleme işlenmedi.');
+    }
+
+    if (!parsedDiff.valid || isCitySelectionPending(engine.state)) {
       if (parsedDiff.warning) warnings.push(parsedDiff.warning);
       const emptySummary: OfflineProgressSummary = {
         realSecondsElapsed: 0,
@@ -755,12 +782,17 @@ export function processOfflineProgress(engine: SimulationEngine, lastTimestampIS
       (currentMs - effectiveStartMs) / 1000
     );
 
-    // Kademeli verim: ilk 2 sa %100, 2-4 sa %75, 4-8 sa %50, 8-12 sa %25 (12 saatten fazlası sayılmaz)
-    const credit = offlineCredit(effectiveRealSeconds);
-    const perDay = effectiveRealMinutesPerGameDay(engine.state);
-    const cappedGameMinutes = Math.max(0, Math.floor((credit.effectiveMinutes * GameClockEngine.MINUTES_PER_GAME_DAY) / perDay));
-    if (credit.overLimit) {
-      warnings.push(`Çevrimdışı ilerleme en çok ${OFFLINE_MAX_COUNTED_HOURS} gerçek saat sayılır; fazlası oyuna eklenmedi.`);
+    const { cappedGameMinutes, wasCapped } =
+      GameClockEngine.computeCappedOfflineGameMinutes(
+        effectiveRealSeconds,
+        effectiveRealMinutesPerGameDay(engine.state),
+        maxOfflineGameDays(engine.state)
+      );
+
+    if (wasCapped) {
+      warnings.push(
+        `Çevrimdışı ilerleme en fazla ${maxOfflineGameDays(engine.state)} oyun günü ile sınırlandırıldı.`
+      );
     }
 
     // İzleme sayaçlarını sıfırla
@@ -780,18 +812,23 @@ export function processOfflineProgress(engine: SimulationEngine, lastTimestampIS
     let daysClosed = 0;
     let pause: OfflinePause | undefined;
     let remaining = cappedGameMinutes;
-    while (remaining > 0) {
-      const danger = offlineDanger(engine.state);
-      if (danger) {
-        pause = { ...danger, day: engine.state.day, skippedGameMinutes: remaining };
-        break;
+    engine.isOfflineProcessing = true;
+    try {
+      while (remaining > 0) {
+        const danger = offlineDanger(engine.state);
+        if (danger) {
+          pause = { ...danger, day: engine.state.day, skippedGameMinutes: remaining };
+          break;
+        }
+        const chunk = Math.min(remaining, GameClockEngine.MINUTES_PER_GAME_DAY);
+        const r = engine.advanceGameMinutes(chunk);
+        advanced += r.gameMinutesAdvanced;
+        daysClosed += r.daysClosed;
+        remaining -= chunk;
+        if (r.gameMinutesAdvanced <= 0) break;
       }
-      const chunk = Math.min(remaining, GameClockEngine.MINUTES_PER_GAME_DAY);
-      const r = engine.advanceGameMinutes(chunk);
-      advanced += r.gameMinutesAdvanced;
-      daysClosed += r.daysClosed;
-      remaining -= chunk;
-      if (r.gameMinutesAdvanced <= 0) break;
+    } finally {
+      engine.isOfflineProcessing = false;
     }
     const advanceRes = { gameMinutesAdvanced: advanced, daysClosed };
     if (pause) {
@@ -827,9 +864,6 @@ export function processOfflineProgress(engine: SimulationEngine, lastTimestampIS
       startNetWorth,
       endNetWorth: engine.state.netWorth,
       warnings,
-      efficiency: Number(credit.averageEfficiency.toFixed(4)),
-      countedRealMinutes: Number(credit.countedRealMinutes.toFixed(2)),
-      overLimit: credit.overLimit,
       ...(pause ? { pause } : {}),
     };
 

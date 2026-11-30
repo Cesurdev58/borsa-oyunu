@@ -12,6 +12,8 @@
 import { defaultMilestones, sanitizeMilestones } from './Milestones';
 import { sanitizeAchievements } from './Achievements';
 import { buyPerk } from './PrestigeEngine';
+import { getCityExpansionQuote } from './CityExpansionQuote';
+import type { CityExpansionQuote, CityId } from '../models/cities';
 import {
   defaultOnboarding,
   hasProgress as hasOnboardingProgress,
@@ -23,6 +25,14 @@ import {
 } from './OnboardingRules';
 import { migrateLegacyLoanContract } from './LoanAmortization';
 import { stepShopsIntraday } from './ShopSales';
+import {
+  applyHeadquartersSelection,
+  isCitySelectionPending,
+  prepareCityMigration,
+  type HeadquartersSelectionResult,
+} from './CityMigration';
+import { isCityId } from '../data/cityDefinitions';
+import { chooseStartCity, needsStartCitySelection, type StartCityChoiceResult } from './CityStartSelection';
 import { CURRENT_BALANCE_VERSION, migrateBalance } from './BalanceMigration';
 import * as SectorMarket from './SectorMarket';
 import * as DecisionEventEngine from './DecisionEventEngine';
@@ -157,6 +167,7 @@ import * as ShopUpgradeReserve from './ShopUpgradeReserve';
 import type { UpgradeCashAssessment } from './ShopUpgradeReserve';
 import * as LifestyleEngine from './LifestyleEngine';
 import * as CityServices from './CityServices';
+import { buildCityDepot } from './CityDepot';
 import * as AutoInvestEngine from './AutoInvestEngine';
 import { PROGRESSION_RULES } from './ProgressionRules';
 import {
@@ -308,7 +319,7 @@ export type {
 };
 
 export class SimulationEngine {
-  public static readonly CURRENT_SCHEMA_VERSION = 5;
+  public static readonly CURRENT_SCHEMA_VERSION = 6;
   public static readonly DEFAULT_SEED = 20261104;
   public static readonly DEFAULT_INITIAL_CASH = 100_000;
   public static readonly STAGE_2_NET_WORTH_THRESHOLD =
@@ -344,6 +355,8 @@ export class SimulationEngine {
     return out;
   }
   public maxProcessedOfflineTimestampMs: number = 0;
+  /** Çevrimdışı ilerleme işlenirken true: karar kartı üretilmez / otomatik ceza kesilmez. */
+  public isOfflineProcessing: boolean = false;
   public intradayTracking = {
     ordersExecuted: 0,
     ordersExpired: 0,
@@ -796,6 +809,8 @@ export class SimulationEngine {
 
     this.state = restored;
     TradeAndShopEngine.ensureTradeUniverseState(this.state);
+    // Şehir geçişi: cityId'si olmayan dükkân varsa merkez şehir seçimi beklenir (tekrar çağrılması zararsız)
+    prepareCityMigration(this.state);
     // Eski kayıtları yeni geç oyun dengesine taşı (bir kez)
     for (const msg of migrateBalance(this.state)) {
       this.pendingDailyActions.push(`[Denge] ${msg}`);
@@ -806,6 +821,43 @@ export class SimulationEngine {
     CareerGoals.migrateCareerGoalsForLegacySave(this.state, {
       companyNetWorth: PROGRESSION_RULES.entrepreneurNetWorth,
     });
+  }
+
+  /** Merkez şehir seçimi bekleniyor mu? (eski kayıtların şehir geçişi; bekleyen kayıtta oyun durur) */
+  public isCitySelectionPending(): boolean {
+    return isCitySelectionPending(this.state);
+  }
+
+  /**
+   * Eski kayıtta oyuncunun seçtiği şehri merkez yapar ve şehri eksik tüm dükkânları ona atar.
+   * Para, borç, stok vb. hiçbir alan değişmez; ikinci çağrı etkisizdir.
+   */
+  public completeHeadquartersSelection(
+    cityId: string,
+    nowISO: string = new Date().toISOString()
+  ): HeadquartersSelectionResult {
+    return applyHeadquartersSelection(this.state, cityId, nowISO);
+  }
+
+  /** Yeni kariyer: başlangıç şehri henüz seçilmedi mi? */
+  public needsStartCitySelection(): boolean {
+    return needsStartCitySelection(this.state);
+  }
+
+  /** Başlangıç şehrini seçer (bir kez uygulanır; tekrar çağrı etkisizdir). */
+  public chooseStartCity(cityId: string): StartCityChoiceResult {
+    return chooseStartCity(this.state, cityId);
+  }
+
+  /** Harita kamerası (kayıtta saklanır; sınırlar `clampMapView` ile haritada uygulanır). */
+  public setTurkeyMapView(view: { panX: number; panY: number; zoom: number }): void {
+    if (![view.panX, view.panY, view.zoom].every(Number.isFinite)) return;
+    this.state.turkeyMapView = { panX: view.panX, panY: view.panY, zoom: view.zoom };
+  }
+
+  /** Haritada seçili şehir (alt panel açık = dolu, kapalı = undefined). */
+  public setSelectedMapCity(cityId: string | undefined): void {
+    this.state.selectedMapCityId = isCityId(cityId) ? cityId : undefined;
   }
 
   public getNextScheduledEvent(): {
@@ -892,7 +944,8 @@ export class SimulationEngine {
       !Number.isFinite(seconds) ||
       seconds <= 0 ||
       this.state.isPaused ||
-      this.state.timeScale === 0
+      this.state.timeScale === 0 ||
+      isCitySelectionPending(this.state)
     ) {
       return { gameMinutesAdvanced: 0, daysClosed: 0 };
     }
@@ -928,7 +981,12 @@ export class SimulationEngine {
     gameMinutesAdvanced: number;
     daysClosed: number;
   } {
-    if (!Number.isFinite(minutes) || minutes <= 0) {
+    // Merkez şehir seçilmeden oyun saati ilerlemez (eski kayıtların şehir geçişi)
+    if (
+      !Number.isFinite(minutes) ||
+      minutes <= 0 ||
+      isCitySelectionPending(this.state)
+    ) {
       return { gameMinutesAdvanced: 0, daysClosed: 0 };
     }
 
@@ -1114,6 +1172,9 @@ export class SimulationEngine {
    * Geliştirici araçları ve mevcut testler için kontrollü gün sonu ilerletme fonksiyonu.
    */
   public tickDay(): DailyLogEntry {
+    if (isCitySelectionPending(this.state)) {
+      return this.state.dailyLogs[this.state.dailyLogs.length - 1];
+    }
     const remainingMinutesInDay =
       GameClockEngine.MINUTES_PER_GAME_DAY - this.state.minutesIntoCurrentDay;
     this.state.totalElapsedGameMinutes += remainingMinutesInDay;
@@ -1727,17 +1788,23 @@ export class SimulationEngine {
     shopType: ShopType;
     customName?: string;
     cityBuildingId?: string;
+    /** Haritadan seçilen şehir (CityId). */
+    cityId?: string;
     districtLabel?: string;
     initialCashFloat?: number;
-  }): { success: boolean; message: string; shop?: ShopInstance } {
+    /** Aynı açılış isteğinin tekrarını engelleyen kimlik (çift dokunuş) */
+    requestId?: string;
+  }): { success: boolean; message: string; shop?: ShopInstance; duplicate?: boolean; quote?: CityExpansionQuote } {
     const res = TradeAndShopEngine.openShop(this.state, {
       shopType: params.shopType,
       customNameTR: params.customName,
       cityBlockId: params.cityBuildingId,
+      cityId: params.cityId,
       initialWorkingCash: params.initialCashFloat,
       reservedOrderCash: this.getReservedCash(),
+      requestId: params.requestId,
     });
-    if (res.success) {
+    if (res.success && !res.duplicate) {
       this.recalculateFinancialsAndStages();
       this.pendingDailyActions.push(res.message);
     }
@@ -1745,6 +1812,8 @@ export class SimulationEngine {
       success: res.success,
       message: res.message,
       shop: res.shop ?? undefined,
+      duplicate: res.duplicate,
+      quote: res.quote,
     };
   }
 
@@ -1835,6 +1904,16 @@ export class SimulationEngine {
     if (res.success) {
       this.recalculateFinancialsAndStages();
       this.pendingDailyActions.push(`[Belediye] ${res.message}`);
+    }
+    return res;
+  }
+
+  /** Şehir deposu kurar (engine/CityDepot.ts); o şehirdeki dükkânların nakliyesi ucuzlar. */
+  public buildCityDepot(cityId: string): { success: boolean; message: string; duplicate?: boolean } {
+    const res = buildCityDepot(this.state, cityId, this.getReservedCash());
+    if (res.success) {
+      this.recalculateFinancialsAndStages();
+      this.pendingDailyActions.push(`[Depo] ${res.message}`);
     }
     return res;
   }
@@ -2030,8 +2109,13 @@ export class SimulationEngine {
     return res;
   }
 
-  public getSupplierOffers(filterResourceId?: string): SupplierOffer[] {
-    return TradeAndShopEngine.getSupplierOffers(this.state, filterResourceId);
+  /** Herhangi bir şehirde yeni dükkân açmanın tek merkezi teklifi (openShop bu tutarı birebir tahsil eder). */
+  public getCityExpansionQuote(cityId: CityId, shopType: ShopType, workingCash?: number): CityExpansionQuote {
+    return getCityExpansionQuote(this.state, cityId, shopType, { workingCash, reservedCash: this.getReservedCash() });
+  }
+
+  public getSupplierOffers(filterResourceId?: string, forShop?: ShopInstance | null): SupplierOffer[] {
+    return TradeAndShopEngine.getSupplierOffers(this.state, filterResourceId, forShop);
   }
 
   public placeProcurementOrder(params: {

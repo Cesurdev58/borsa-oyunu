@@ -236,7 +236,8 @@ function renderUpgradeScreen(eng: SimulationEngine): string {
       state: eng.getState(),
       spendableCash: eng.getSpendableCash(),
       formatCurrency: (v: number) => `₺${Math.round(v).toLocaleString('tr-TR')}`,
-      initialActionTab: 'UPGRADE_SHOP',
+      // Küçük yükseltmeler main'de "Ekip & Geliştir" sekmesinde
+      initialActionTab: 'MANAGE_STAFF',
       onOpenShop: noop,
       onUpgradeShopLevel: noop,
       onBuyShopUpgrade: noop,

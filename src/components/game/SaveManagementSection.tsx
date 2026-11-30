@@ -101,7 +101,7 @@ export const SaveManagementSection: React.FC<SaveManagementProps> = ({ onExport,
         ) : (
           <ul className="space-y-1.5" data-testid="save-backups-list">
             {backups.map((b) => (
-              <li key={b.slot} className="rounded-xl bg-white px-3 py-2 flex items-center justify-between gap-2" data-testid={`save-backup-${b.slot}`}>
+              <li key={b.slot} className="rounded-xl bg-[var(--g-surface)] px-3 py-2 flex items-center justify-between gap-2" data-testid={`save-backup-${b.slot}`}>
                 <div className="min-w-0">
                   <div className="text-[13px] font-extrabold text-[var(--g-ink)] truncate">{BACKUP_REASON_LABEL[b.reason] ?? 'Yedek'}</div>
                   <div className="text-[13px] text-[var(--g-muted)]">

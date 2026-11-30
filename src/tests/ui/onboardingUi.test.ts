@@ -16,6 +16,7 @@ import {
   withCompletedStep,
 } from '../../engine/OnboardingRules';
 import { GameBottomNavigation } from '../../components/game/GameBottomNavigation';
+import { GameTopBar } from '../../components/game/GameTopBar';
 import { GUIDE_STEPS, currentGuideStep } from '../../components/game/FirstRunGuide';
 import { ALL_OVERLAYS, overlaysToClose, welcomeGuideMayShow, type OverlayFlags } from '../../components/game/ui/overlayCoordinator';
 
@@ -27,6 +28,30 @@ function passGate(eng: SimulationEngine): void {
   assert.equal(eng.buyStock(b.ticker, 10).success, true);
   assert.equal(eng.sellStock(a.ticker, 5).success, true);
   eng.advanceDaysWithoutPlayerDecisions(1, true);
+}
+
+function renderTop(eng: SimulationEngine): string {
+  const st = eng.getState();
+  return renderToStaticMarkup(
+    React.createElement(GameTopBar, {
+      day: st.day,
+      dateISO: st.dateISO,
+      formattedTime: '00:00',
+      marketSession: st.marketSession,
+      cash: st.cash,
+      netWorth: st.netWorth,
+      unreadNotificationsCount: 0,
+      onOpenNotifications: () => {},
+      onOpenSettings: () => {},
+      onSwitchToDeveloperDashboard: () => {},
+      formatCurrency: (v: number) => String(v),
+      newsVisible: navTabStatuses(st).news.mode !== 'hidden',
+      onOpenNews: () => {},
+      onOpenGuide: () => {},
+      timeScale: st.timeScale,
+      onSetTimeScale: () => {},
+    })
+  );
 }
 
 function renderNav(eng: SimulationEngine): string {
@@ -44,14 +69,16 @@ function renderNav(eng: SimulationEngine): string {
   );
 }
 
-test('Yeni oyuncu: Şehir, Borsa, Rehber açık; Dükkân ve Şirket görünür ama kilitli; Haberler gizli', () => {
+test('Yeni oyuncu ilk ekranda en çok 3 menü hedefi görür (Harita, Borsa ve üst çubukta Rehber)', () => {
   const eng = new SimulationEngine(20261104, 100_000);
   const html = renderNav(eng);
-  for (const id of ['city', 'market', 'guide', 'portfolio', 'company']) assert.ok(html.includes(`bottom-nav-${id}"`), id);
-  assert.ok(!html.includes('bottom-nav-news"'), 'haberler gizli olmalı');
-  const st0 = navTabStatuses(eng.getState());
-  assert.equal(st0.portfolio.mode, 'locked');
-  assert.equal(st0.company.mode, 'locked');
+  for (const id of ['city', 'market']) assert.ok(html.includes(`bottom-nav-${id}"`), id);
+  for (const id of ['portfolio', 'company', 'news', 'bank', 'guide']) assert.ok(!html.includes(`bottom-nav-${id}"`), `${id} alt menüde olmamalı`);
+  // Rehber ve Haberler üst çubukta; Haberler yeni oyuncuda gizli
+  const top = renderTop(eng);
+  assert.ok(top.includes('data-testid="top-guide-btn"'));
+  assert.ok(!top.includes('data-testid="top-news-btn"'));
+  assert.equal(navTabStatuses(eng.getState()).company.mode, 'hidden');
 });
 
 test('Aşamalı açılış: ilk alımda Haberler, kapı bitince Dükkân, sonra Şirket kilitli önizleme', () => {
@@ -60,19 +87,16 @@ test('Aşamalı açılış: ilk alımda Haberler, kapı bitince Dükkân, sonra 
   assert.equal(eng.buyStock(a.ticker, 10).success, true);
   let s = navTabStatuses(eng.getState());
   assert.equal(s.news.mode, 'active');
+  assert.equal(s.bank.mode, 'active', 'Banka ilk hisse alınınca açılır');
   assert.equal(s.portfolio.mode, 'locked');
   assert.ok(s.portfolio.hint && s.portfolio.hint.length > 5);
-  assert.equal(s.company.mode, 'locked');
+  assert.equal(s.company.mode, 'hidden');
 
   const eng2 = new SimulationEngine(20261104, 100_000);
   passGate(eng2);
   s = navTabStatuses(eng2.getState());
-  assert.equal(s.portfolio.mode, 'locked', 'kapı bitti ama dükkân açılmadı: kilitli');
+  assert.equal(s.portfolio.mode, 'active');
   assert.equal(s.company.mode, 'locked');
-  assert.equal(eng2.openShop({ shopType: 'BUFE' }).success, true);
-  s = navTabStatuses(eng2.getState());
-  assert.equal(s.portfolio.mode, 'active', 'dükkân açılınca Dükkân sekmesi açılır');
-  assert.equal(s.company.mode, 'locked', 'şirket kurulmadan Şirket kilitli kalır');
 });
 
 test('Kilitli sekme: gri/kilit simgesi, aria-disabled ve kısa açıklama; panel açılmaz', () => {
@@ -149,7 +173,7 @@ test('Rehber: adımlar sırayla, atla ve yeniden başlat çalışır', () => {
   assert.equal(currentGuideStep({ ...ob, dismissed: true }), null);
   assert.equal(currentGuideStep(restartedOnboarding({ ...ob, dismissed: true }))?.id, 'welcome');
   const ids = GUIDE_STEPS.map((s) => s.id);
-  assert.deepEqual(ids.slice(0, 8), ['welcome', 'open-market', 'pick-stock', 'buy', 'sectors', 'sell', 'market-day', 'shop-tab']);
+  assert.deepEqual(ids.slice(0, 8), ['welcome', 'open-market', 'pick-stock', 'buy', 'sectors', 'sell', 'market-day', 'city-tab']);
   assert.ok(ids.includes('opening-capital') && ids.includes('first-order') && ids.includes('first-hire'));
 });
 
@@ -167,4 +191,18 @@ test('Pencere koordinasyonu: biri açılınca diğerleri kapanır, rehber giriş
   assert.equal(welcomeGuideMayShow(none, true), false, 'çevrimdışı özet açıkken rehber çıkmaz');
   assert.equal(welcomeGuideMayShow({ ...none, settings: true }, false), false);
   assert.equal(welcomeGuideMayShow({ ...none, building: true }, false), false);
+});
+
+test('Ferah alt menü: en çok 5 sekme; Haberler ilk alımdan sonra üst çubukta görünür', () => {
+  const eng = new SimulationEngine(20261104, 100_000);
+  passGate(eng);
+  const nav = renderNav(eng);
+  const count = (nav.match(/data-testid="bottom-nav-(city|market|portfolio|company|bank|news|guide)"/g) ?? []).length;
+  assert.ok(count <= 5, `alt menüde ${count} sekme`);
+  assert.ok(!nav.includes('bottom-nav-news"'));
+  const top = renderTop(eng);
+  assert.ok(top.includes('data-testid="top-news-btn"'));
+  assert.ok(top.includes('data-testid="game-speed-toggle"'));
+  assert.ok(top.includes('data-testid="top-notifications-btn"'));
+  assert.ok(top.includes('data-testid="top-settings-btn"'));
 });

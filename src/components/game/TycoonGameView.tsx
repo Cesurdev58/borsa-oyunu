@@ -12,7 +12,7 @@ import { RichListModal } from './RichListModal';
 import { LifestyleModal } from './LifestyleModal';
 import { AchievementsModal } from './AchievementsModal';
 import { CityServicesModal, type CityServiceHandlers } from './CityServicesModal';
-import type { CityServiceId } from './city/cityVisualTypes';
+import type { CityServiceId } from '../../data/cityServices';
 import { PrestigeModal } from './PrestigeModal';
 import { buildRichList, founderNameForTicker } from '../../engine/RichListEngine';
 import { FirstRunGuide, type OnboardingAction } from './FirstRunGuide';
@@ -24,7 +24,6 @@ import {
   Clock,
   Code2,
   Compass,
-  Gauge,
   RotateCcw,
   Save,
   Settings,
@@ -40,7 +39,6 @@ import {
   TimeScaleOption,
 } from '../../models/simulation';
 import {
-  GraphicsQualityLevel,
   UISettingsState,
   UISettingsStore,
 } from '../../state/uiSettingsStore';
@@ -49,23 +47,30 @@ import {
   BuildingDetailContent,
   BuildingDetailSheet,
 } from './BuildingDetailSheet';
-import { CityNeighborhoodView } from './city3d/CityNeighborhoodView';
-import { deriveIsometricBuildings } from './city/cityLayout';
-import {
-  CityCameraState,
-  CompanySubTabRoute,
-} from './city/cityVisualTypes';
+import { isBuildingUnlocked } from './ui/buildingLocks';
+import { applyTheme } from './ui/theme';
+import { BACK_PRIORITY, createExitGuard, exitNativeApp, registerBackHandler } from '../../nativeBackButton';
+import { needsStartCitySelection } from '../../engine/CityStartSelection';
+import { isCitySelectionPending } from '../../engine/CityMigration';
+import { CitySwitcher } from './ui/CitySwitcher';
+import { CompanyCityCard } from './ui/CompanyCityCard';
+import { companyBranchesInCity, resolveViewCity } from './ui/cityViewLogic';
 import { CityQuestStrip } from './CityQuestStrip';
 import { EventNotificationPanel } from './EventNotificationPanel';
 import { GameBottomNavigation } from './GameBottomNavigation';
 import { HowToPlayModal } from './HowToPlayModal';
 import { GameTopBar } from './GameTopBar';
+import { TurkeyMapFlow } from './turkeyMap/TurkeyMapFlow';
+import type { ShopManageTab } from './turkeyMap/CityShopsScreen';
+import type { CityId, TurkeyMapViewState } from '../../models/cities';
+import type { ShopType } from '../../models/trade';
 import { DecisionCard } from './DecisionCard';
 import { DayReportCard } from './DayReportCard';
 import { WorldEventCard } from './WorldEventCard';
 import { play, setFeedbackSettings, vibrate } from './ui/feedback';
 import {
   CityBuildingId,
+  CompanySubTabRoute,
   GameBottomTab,
   GameNotificationItem,
 } from './gameTypes';
@@ -85,6 +90,11 @@ interface TycoonGameViewProps extends BuildingDetailActions, CityServiceHandlers
   onClaimCareerGoal?: (goalId: string, hasOpenedBorsa: boolean) => void;
   /** Rehberin kayıtlı durumunu günceller (adım bitti, atla, yeniden başlat) */
   onUpdateOnboarding?: (action: OnboardingAction) => void;
+  onSetTurkeyMapView?: (view: TurkeyMapViewState) => void;
+  onSelectMapCity?: (cityId: CityId | undefined) => void;
+  onOpenShopInCity?: (cityId: CityId, shopType: ShopType) => void;
+  /** Şehir deposu kur (Harita → Şehir Mağazaları). */
+  onBuildCityDepot?: (cityId: CityId) => void;
   state: SimulationState;
   ipoEligibility: IPOEligibilityResult;
   nextEvent: {
@@ -117,6 +127,10 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
   onResolveDecision,
   onClaimCareerGoal,
   onUpdateOnboarding,
+  onSetTurkeyMapView,
+  onSelectMapCity,
+  onOpenShopInCity,
+  onBuildCityDepot,
   onBuyLifestyleItem,
   onBuyPrestigePerk,
   onSellShopStock,
@@ -186,13 +200,16 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
   formatCurrency,
 }) => {
   const [showFactoryDetails, setShowFactoryDetails] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpenRaw] = useState(false);
+  // Şehir Mağazaları ekranından belirli bir dükkânın yönetimini açma isteği.
+  const [manageRequest, setManageRequest] = useState<{ shopId: string; tab?: ShopManageTab; nonce: number } | null>(null);
   const [activeBottomTab, setActiveBottomTab] =
     useState<GameBottomTab>('city');
   const [selectedBuildingId, setSelectedBuildingIdRaw] =
     useState<CityBuildingId | null>(null);
-  const [highlightedBuildingId, setHighlightedBuildingId] =
-    useState<CityBuildingId | null>(null);
+  // Dükkân ve Şirket sekmelerindeki şehir seçicinin seçili şehri (boşsa merkez şehir).
+  const [viewCityId, setViewCityId] = useState<CityId | null>(null);
   const [initialCompanySubTab, setInitialCompanySubTab] =
     useState<CompanySubTabRoute>('OZET');
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpenRaw] =
@@ -262,6 +279,57 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   });
+  // Android donanım geri tuşu kuralları (nativeBackButton.ts): pencere → harita (TurkeyMapFlow) → Harita sekmesi → çıkış
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const exitGuardRef = useRef(createExitGuard());
+  const exitToastTimerRef = useRef<number | null>(null);
+  const nativeBackRef = useRef<Record<'overlay' | 'tab' | 'exit', () => boolean>>({
+    overlay: () => false,
+    tab: () => false,
+    exit: () => false,
+  });
+  nativeBackRef.current = {
+    overlay: () => {
+      if (!overlayOpen) return false;
+      setResetConfirmOpen(false);
+      setIsGuideOpenRaw(false);
+      setIsSettingsModalOpenRaw(false);
+      setIsNotificationDrawerOpenRaw(false);
+      setSelectedBuildingIdRaw(null);
+      setIsRichListOpenRaw(false);
+      setIsLifestyleOpenRaw(false);
+      setOpenCityServiceRaw(null);
+      setIsPrestigeOpenRaw(false);
+      return true;
+    },
+    tab: () => {
+      if (activeBottomTab === 'city') return false;
+      handleSelectTab('city');
+      return true;
+    },
+    exit: () => {
+      if (exitGuardRef.current.press() === 'exit') {
+        void exitNativeApp();
+        return true;
+      }
+      setExitToastVisible(true);
+      if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current);
+      exitToastTimerRef.current = window.setTimeout(() => setExitToastVisible(false), 2000);
+      return true;
+    },
+  };
+  useEffect(() => {
+    const offs = [
+      registerBackHandler(BACK_PRIORITY.overlay, () => nativeBackRef.current.overlay()),
+      registerBackHandler(BACK_PRIORITY.tab, () => nativeBackRef.current.tab()),
+      registerBackHandler(BACK_PRIORITY.exit, () => nativeBackRef.current.exit()),
+    ];
+    return () => {
+      offs.forEach((off) => off());
+      if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current);
+    };
+  }, []);
+
   // Zenginler listesi sırası (her çizimde hesaplanır; 29 kişilik küçük liste)
   const richRank = buildRichList(state).playerRank;
 
@@ -276,6 +344,11 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
       setUiSettings(UISettingsStore.markBorsaBuildingOpened());
     }
   }, [activeBottomTab, uiSettings.hasOpenedBorsaBuilding]);
+
+  // Görünüm temasını uygula (Sıcak Tycoon / Gece Patronu)
+  useEffect(() => {
+    applyTheme(uiSettings.theme);
+  }, [uiSettings.theme]);
 
   // Ses/titreşim ayarlarını uygula; oyun düğmelerine basınca kısa "tık" sesi çal.
   useEffect(() => {
@@ -296,37 +369,16 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     return () => window.removeEventListener('pointerdown', onPointer);
   }, []);
 
-  // Kamera konumu sekme değişimlerinde ve sayfa yenilemelerinde korunur, ekonomik state'i değiştirmez
-  const [cameraState, setCameraState] = useState<CityCameraState>(() => ({
-    panX: uiSettings.lastCameraPanX ?? state.cityState?.lastCameraPanX ?? 0,
-    panY: uiSettings.lastCameraPanY ?? state.cityState?.lastCameraPanY ?? 0,
-    zoomPreset:
-      uiSettings.lastZoomPreset ??
-      state.cityState?.lastZoomPreset ??
-      'NORMAL',
-  }));
-
-  const handleUpdateCameraState = useCallback((next: CityCameraState) => {
-    setCameraState(next);
-    const updated = UISettingsStore.updateCameraState(next);
-    setUiSettings(updated);
-  }, []);
-
   // Panel açıkken isteğe bağlı otomatik duraklatma ayarı (Varsayılan: kapalı)
-  const [autoPauseOnSheetOpen, setAutoPauseOnSheetOpen] = useState(false);
+  const autoPauseOnSheetOpen = uiSettings.autoPauseOnSheetOpen === true;
   const prevScaleBeforeSheetRef = useRef<TimeScaleOption | null>(null);
+  // Hız kapsülü: duraklatmadan önceki hızı hatırlar (state yerinde güncellendiği için ref ile)
+  const lastRunningScaleRef = useRef<TimeScaleOption>(1);
+  if (state.timeScale > 0) lastRunningScaleRef.current = state.timeScale;
 
-  const cityBuildings = useMemo(
-    () => deriveIsometricBuildings(state, ipoEligibility, formatCurrency),
-    [state, ipoEligibility, formatCurrency]
-  );
-
-  const activePendingOrders = useMemo(
-    () =>
-      state.pendingOrders.filter(
-        (o) => o.status === 'PENDING' || o.status === 'PARTIALLY_FILLED'
-      ),
-    [state.pendingOrders]
+  // Not: `state` bellekte yerinde güncellenir (aynı referans), bu yüzden useMemo kullanılmaz.
+  const activePendingOrders = state.pendingOrders.filter(
+    (o) => o.status === 'PENDING' || o.status === 'PARTIALLY_FILLED'
   );
 
   const unreadNotificationsCount = useMemo(
@@ -345,14 +397,6 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
         }`
       : undefined;
 
-  const handleSetGraphicsQuality = useCallback(
-    (quality: GraphicsQualityLevel) => {
-      const next = UISettingsStore.setGraphicsQuality(quality);
-      setUiSettings(next);
-    },
-    []
-  );
-
   const handleUpdateAudioSetting = useCallback(
     (patch: Partial<UISettingsState['audio']>) => {
       const next = UISettingsStore.updateAudio(patch);
@@ -363,13 +407,17 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
 
   const handleOpenBuildingDetailSheet = useCallback(
     (id: CityBuildingId, companySubTab?: CompanySubTabRoute) => {
-      setHighlightedBuildingId(id);
       if (companySubTab) {
         setInitialCompanySubTab(companySubTab);
       }
-      const bNode = cityBuildings.find((b) => b.id === id);
-      // Bölüm 31.A.7: Kilitli binalar açılma koşulunu seçim kartında gösterir, işlem ekranını açmaz
-      if (bNode && !bNode.isUnlocked) {
+      // Banka artık alt menüde kendi sekmesidir; sekme görünürse bina paneli yerine ona geçilir.
+      if (id === 'BANKA' && navTabStatuses(state).bank.mode === 'active') {
+        setSelectedBuildingId(null);
+        setActiveBottomTab('bank');
+        return;
+      }
+      // Kilitli binalar işlem ekranını açmaz
+      if (!isBuildingUnlocked(state, id)) {
         setSelectedBuildingId(null);
         return;
       }
@@ -386,18 +434,11 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     },
     [
       autoPauseOnSheetOpen,
-      cityBuildings,
       onSetTimeScale,
+      state,
       state.isPaused,
       state.timeScale,
     ]
-  );
-
-  const handleSelectBuildingOnMap = useCallback(
-    (id: CityBuildingId, companySubTab?: CompanySubTabRoute) => {
-      handleOpenBuildingDetailSheet(id, companySubTab);
-    },
-    [handleOpenBuildingDetailSheet]
   );
 
   const handleCloseBuildingSheet = useCallback(() => {
@@ -412,10 +453,6 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     }
   }, [autoPauseOnSheetOpen, onSetTimeScale]);
 
-  const handleClearHighlightedBuilding = useCallback(() => {
-    setHighlightedBuildingId(null);
-  }, []);
-
   const handleOpenNotifications = useCallback(() => {
     setIsNotificationDrawerOpen(true);
     onMarkNotificationsRead();
@@ -425,8 +462,8 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     setIsNotificationDrawerOpen(false);
   }, []);
 
-  const tabStatuses = useMemo(() => navTabStatuses(state), [state]);
-  const shopIndicators = useMemo(() => shopTabIndicators(state), [state]);
+  const tabStatuses = navTabStatuses(state);
+  const shopIndicators = shopTabIndicators(state);
   const hasShop = shopIndicators.ownedShopCount > 0;
   const handleSelectTab = useCallback(
     (tab: GameBottomTab) => {
@@ -513,12 +550,15 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     ipoEligibility,
     formattedTime,
     formatCurrency,
+    viewCityId,
+    onChangeViewCity: setViewCityId,
+    onOpenCityService: setOpenCityService,
   };
 
   return (
     <div
       data-testid="tycoon-game-view"
-      className="min-h-screen w-full overflow-x-hidden bg-[var(--g-bg)] text-[var(--g-ink)] flex flex-col justify-between"
+      className="min-h-[100dvh] w-full overflow-x-clip bg-[var(--g-bg)] text-[var(--g-ink)] flex flex-col justify-between"
     >
       <CelebrationOverlay
         shopCount={state.tradeState?.shops.length ?? 0}
@@ -532,11 +572,14 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
             founder: founderNameForTicker(state.stocks, s.ticker) ?? 'Kurucusu',
           }))}
       />
-      <DecisionCard
-        state={state}
-        reservedCash={Math.max(0, state.cash - spendableCash)}
-        onResolve={onResolveDecision}
-      />
+      {/* "Tekrar hoş geldin" penceresi açıkken karar kartı onun üstüne binmez; kart kayıtta bekler */}
+      {!offlineModalOpen && (
+        <DecisionCard
+          state={state}
+          reservedCash={Math.max(0, state.cash - spendableCash)}
+          onResolve={onResolveDecision}
+        />
+      )}
       <WorldEventCard
         worldEvents={state.worldEvents}
         day={state.day}
@@ -573,6 +616,14 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
         onOpenNotifications={handleOpenNotifications}
         onOpenSettings={() => setIsSettingsModalOpen(true)}
         simpleMode={!hasShop}
+        newsVisible={tabStatuses.news.mode !== 'hidden'}
+        newsActive={activeBottomTab === 'news'}
+        onOpenNews={() => handleSelectTab('news')}
+        onOpenGuide={() => setIsGuideOpen(true)}
+        timeScale={state.timeScale}
+        lastRunningScale={lastRunningScaleRef.current}
+        speedDisabled={needsStartCitySelection(state) || isCitySelectionPending(state)}
+        onSetTimeScale={onSetTimeScale}
         richRank={hasShop ? richRank : undefined}
         onOpenRichList={() => setIsRichListOpen(true)}
         reputation={hasShop ? state.tradeState?.tradeReputationScore : undefined}
@@ -647,33 +698,26 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
         />
 
         {activeBottomTab === 'city' ? (
-          <CityNeighborhoodView
-            state={state}
-            ipoEligibility={ipoEligibility}
-            formatCurrency={formatCurrency}
-            camera={cameraState}
-            onChangeCamera={handleUpdateCameraState}
-            selectedBuildingId={selectedBuildingId}
-            activeHighlightedBuildingId={highlightedBuildingId}
-            graphicsQuality={uiSettings.graphicsQuality}
-            onSelectBuildingOnMap={handleSelectBuildingOnMap}
-            onOpenBuildingDetailSheet={handleOpenBuildingDetailSheet}
-            onClearHighlightedBuilding={handleClearHighlightedBuilding}
-            onSetTimeScale={onSetTimeScale}
-            onAdvanceToMarketOpen={onAdvanceToMarketOpen}
-            onAdvanceOneHour={onAdvanceOneHour}
-            onTickDay={onTickDay}
-            nextEventLabelTR={nextEvent.eventLabelTR}
-            nextEventFormattedRemaining={nextEvent.formattedRemaining}
-            onRestockShop={handleRestockShop}
-            onOpenCityService={setOpenCityService}
-            onCollectShopCash={(shopId, amount) => {
-              if (!onTransferShopCash || amount <= 0) return;
-              play('coin');
-              vibrate(15);
-              onTransferShopCash({ shopId, direction: 'FROM_SHOP', amount });
-            }}
-          />
+          onSetTurkeyMapView && onSelectMapCity && onOpenShopInCity ? (
+            <TurkeyMapFlow
+              state={state}
+              formatCurrency={formatCurrency}
+              reservedCash={reservedCash}
+              detailOpen={selectedBuildingId !== null}
+              onSetMapView={onSetTurkeyMapView}
+              onSelectMapCity={onSelectMapCity}
+              onOpenShopInCity={onOpenShopInCity}
+              onBuildCityDepot={onBuildCityDepot}
+              onManageShop={(shopId, tab) => {
+                setManageRequest({ shopId, tab, nonce: Date.now() });
+                setSelectedBuildingId('OYUNCU_OFISI');
+              }}
+            />
+          ) : (
+            <div data-testid="turkey-map-unavailable" className="g-card p-4 text-center font-bold text-[var(--g-muted)]">
+              Harita şu an açılamıyor.
+            </div>
+          )
         ) : (
           <section
             key={activeBottomTab}
@@ -683,6 +727,7 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
             <h2 className="g-display text-[26px] font-extrabold leading-none text-[var(--g-ink)] px-1 pt-1">
               {activeBottomTab === 'market' && 'Borsa'}
               {activeBottomTab === 'company' && 'Şirketim'}
+              {activeBottomTab === 'bank' && 'Banka'}
               {activeBottomTab === 'news' && 'Haberler'}
               {activeBottomTab === 'portfolio' && 'Dükkânlarım'}
             </h2>
@@ -698,6 +743,17 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
 
             {activeBottomTab === 'company' && (
               <div className="space-y-4">
+                {(state.playerCompany !== null ||
+                  companyBranchesInCity(state, resolveViewCity(state, viewCityId)).length > 0) && (
+                  <div className="space-y-2">
+                    <CitySwitcher state={state} scope="company" value={viewCityId} onChange={setViewCityId} />
+                    <CompanyCityCard
+                      state={state}
+                      cityId={resolveViewCity(state, viewCityId)}
+                      formatCurrency={formatCurrency}
+                    />
+                  </div>
+                )}
                 <BuildingDetailContent
                   {...sharedActions}
                   buildingId="SIRKET_MERKEZI"
@@ -718,7 +774,7 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
                         : 'Fabrika, depo ve Ar-Ge'}
                     </button>
                     <div className={showFactoryDetails ? 'space-y-4' : 'hidden'}>
-                      <div className="pt-3 border-t border-slate-200">
+                      <div className="pt-3 border-t border-[var(--g-line)]">
                         <h3 className="g-section-title mb-2">
                           Fabrika
                         </h3>
@@ -728,7 +784,7 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
                           state={state}
                         />
                       </div>
-                      <div className="pt-3 border-t border-slate-200">
+                      <div className="pt-3 border-t border-[var(--g-line)]">
                         <h3 className="g-section-title mb-2">
                           Ar-Ge
                         </h3>
@@ -742,6 +798,14 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
                   </>
                 )}
               </div>
+            )}
+
+            {activeBottomTab === 'bank' && (
+              <BuildingDetailContent
+                {...sharedActions}
+                buildingId="BANKA"
+                state={state}
+              />
             )}
 
             {activeBottomTab === 'news' && (
@@ -772,6 +836,16 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
         />
       </main>
 
+      {exitToastVisible && (
+        <div
+          role="status"
+          data-testid="exit-toast"
+          className="fixed left-1/2 bottom-[96px] z-50 -translate-x-1/2 rounded-full bg-[var(--g-navy-900)] px-4 py-2.5 text-[14px] font-bold text-white shadow-lg"
+        >
+          Çıkmak için tekrar bas
+        </div>
+      )}
+
       {/* 4. ALT MOBİL NAVİGASYON (Şehir, Borsa, Şirket, Haberler, Portföy) */}
       <GameBottomNavigation
         activeTab={activeBottomTab}
@@ -801,6 +875,7 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
         buildingId={selectedBuildingId}
         state={state}
         initialCompanySubTab={initialCompanySubTab}
+        manageRequest={manageRequest}
         onClose={handleCloseBuildingSheet}
         onOpenBuilding={handleOpenBuildingDetailSheet}
       />
@@ -821,13 +896,16 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
           aria-label="Oyun Ayarları"
           data-testid="game-settings-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
-          onClick={() => setIsSettingsModalOpen(false)}
+          onClick={() => {
+            setResetConfirmOpen(false);
+            setIsSettingsModalOpen(false);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="g-rise w-full max-w-md max-h-[88vh] overflow-y-auto bg-white rounded-[24px] shadow-2xl p-4 sm:p-5 space-y-5 text-sm"
+            className="g-rise w-full max-w-md max-h-[88vh] overflow-y-auto bg-[var(--g-surface)] rounded-[24px] shadow-2xl p-4 sm:p-5 space-y-5 text-sm"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div className="flex items-center justify-between border-b border-[var(--g-line)] pb-3">
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-[var(--g-navy-600)]" />
                 <h2 className="g-section-title">
@@ -837,266 +915,261 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
               <button
                 type="button"
                 aria-label="Ayarları Kapat"
-                onClick={() => setIsSettingsModalOpen(false)}
+                onClick={() => {
+                  setResetConfirmOpen(false);
+                  setIsSettingsModalOpen(false);
+                }}
                 className="w-10 h-10 rounded-full bg-[var(--g-surface-2)] flex items-center justify-center text-[var(--g-muted)]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Grafik Kalitesi (Performans Modu) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="font-extrabold text-[var(--g-ink)] inline-flex items-center gap-1.5">
-                  <Gauge className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Grafik</span>
-                </label>
-
-              </div>
-              <div className="grid grid-cols-3 gap-2">
+            {/* Oyun Hızı ve Süre */}
+            <section className="g-card-soft p-3 space-y-3" data-testid="settings-group-theme">
+              <h3 className="font-extrabold text-[var(--g-ink)]">Görünüm Teması</h3>
+              <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    { id: 'LOW', label: 'Düşük', sub: 'Pil dostu' },
-                    { id: 'MEDIUM', label: 'Orta', sub: 'Dengeli' },
-                    { id: 'HIGH', label: 'Yüksek', sub: 'En canlı' },
+                    { id: 'warm', label: '☀️ Sıcak Tycoon', sub: 'Krem ve altın' },
+                    { id: 'night', label: '🌙 Gece Patronu', sub: 'Derin lacivert' },
                   ] as const
-                ).map((item) => {
-                  const active = uiSettings.graphicsQuality === item.id;
+                ).map((t) => {
+                  const active = (uiSettings.theme ?? 'warm') === t.id;
                   return (
                     <button
-                      key={`graphics-mode-${item.id}`}
+                      key={t.id}
                       type="button"
-                      data-testid={`graphics-quality-${item.id}`}
+                      data-testid={`settings-theme-${t.id}`}
                       aria-pressed={active}
-                      onClick={() => handleSetGraphicsQuality(item.id)}
                       data-active={active ? 'true' : 'false'}
+                      onClick={() =>
+                        setUiSettings(
+                          UISettingsStore.saveSettings({ ...UISettingsStore.loadSettings(), theme: t.id })
+                        )
+                      }
                       className="g-choice p-2 text-center"
                     >
-                      <div className="font-bold">{item.label}</div>
-                      <div
-                        className="text-[13px] font-semibold opacity-75"
-                      >
-                        {item.sub}
-                      </div>
+                      <div className="font-extrabold">{t.label}</div>
+                      <div className="text-[13px] font-semibold opacity-75">{t.sub}</div>
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </section>
 
-            {/* Gün sonu raporu */}
-            <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-200">
-              <div>
-                <div className="font-extrabold text-[var(--g-ink)]">Gün sonu raporu</div>
-                <div className="text-[13px] text-[var(--g-muted)]">
-                  Gün 00:00'da dönünce günün özeti hazır olur.
+            <section className="g-card-soft p-3 space-y-3" data-testid="settings-group-tempo">
+              <h3 className="font-extrabold text-[var(--g-ink)]">Oyun Hızı ve Süre</h3>
+              <div className="space-y-2">
+                <div className="text-[13px] font-bold text-[var(--g-ink)]">Bir oyun günü ne kadar sürsün?</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {([15, 30, 45, 60] as RealMinutesPerGameDayOption[]).map((mins) => (
+                    <button
+                      key={`day-duration-${mins}m`}
+                      type="button"
+                      onClick={() => onSetRealMinutesPerDay(mins)}
+                      data-active={state.realMinutesPerGameDay === mins ? 'true' : 'false'}
+                      className="g-choice tabular-nums"
+                    >
+                      {mins} dk
+                    </button>
+                  ))}
                 </div>
               </div>
-              <button
-                type="button"
-                data-testid="settings-day-report-toggle"
-                aria-pressed={uiSettings.showDayReport !== false}
-                onClick={() =>
-                  setUiSettings(
-                    UISettingsStore.saveSettings({
-                      ...UISettingsStore.loadSettings(),
-                      showDayReport: uiSettings.showDayReport === false,
-                    })
-                  )
-                }
-                className={`g-btn g-btn-sm shrink-0 ${
-                  uiSettings.showDayReport !== false ? 'g-btn-primary' : 'g-btn-secondary'
-                }`}
-              >
-                {uiSettings.showDayReport !== false ? 'Açık' : 'Kapalı'}
-              </button>
-            </div>
 
-            {/* Ses Yöneticisi (UI Audio Infrastructure) */}
-            <div className="space-y-2.5 pt-2.5 border-t border-slate-200">
+              {onSetFastStartTempo && (
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--g-line)]">
+                  <div>
+                    <div className="font-extrabold text-[var(--g-ink)]">Hızlı başlangıç</div>
+                    <div className="text-[13px] text-[var(--g-muted)]" data-testid="settings-fast-start-note">
+                      {isFastStartOn(state)
+                        ? `Şirket kurana kadar 1 gün ${TEMPO_EARLY_MINUTES} dk, halka arza kadar ${TEMPO_COMPANY_MINUTES} dk. Şu an: ${effectiveRealMinutesPerGameDay(state)} dk`
+                        : `Kapalı: her zaman ${state.realMinutesPerGameDay} dk`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="settings-fast-start-toggle"
+                    aria-pressed={isFastStartOn(state)}
+                    onClick={() => onSetFastStartTempo(!isFastStartOn(state))}
+                    className={`g-btn ${isFastStartOn(state) ? 'g-btn-primary' : 'g-btn-secondary'} px-4 min-h-[44px]`}
+                  >
+                    {isFastStartOn(state) ? 'Açık' : 'Kapalı'}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--g-line)]">
+                <div>
+                  <div className="font-extrabold text-[var(--g-ink)]">Panel Açıkken Otomatik Duraklat</div>
+                  <div className="text-[13px] text-[var(--g-muted)]">
+                    Bina yönetim penceresi açıldığında oyun saatini duraklatır
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-autopause-sheet-btn"
+                  aria-pressed={autoPauseOnSheetOpen}
+                  onClick={() =>
+                    setUiSettings(
+                      UISettingsStore.saveSettings({
+                        ...UISettingsStore.loadSettings(),
+                        autoPauseOnSheetOpen: !autoPauseOnSheetOpen,
+                      })
+                    )
+                  }
+                  className={`g-btn g-btn-sm shrink-0 ${autoPauseOnSheetOpen ? 'g-btn-primary' : 'g-btn-secondary'}`}
+                >
+                  {autoPauseOnSheetOpen ? 'Açık' : 'Kapalı'}
+                </button>
+              </div>
+            </section>
+
+            {/* Raporlar ve Bildirimler */}
+            <section className="g-card-soft p-3 space-y-3" data-testid="settings-group-reports">
+              <h3 className="font-extrabold text-[var(--g-ink)]">Raporlar ve Bildirimler</h3>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-extrabold text-[var(--g-ink)]">Gün sonu raporu</div>
+                  <div className="text-[13px] text-[var(--g-muted)]">
+                    Gün 00:00'da dönünce günün özeti hazır olur.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-day-report-toggle"
+                  aria-pressed={uiSettings.showDayReport !== false}
+                  onClick={() =>
+                    setUiSettings(
+                      UISettingsStore.saveSettings({
+                        ...UISettingsStore.loadSettings(),
+                        showDayReport: uiSettings.showDayReport === false,
+                      })
+                    )
+                  }
+                  className={`g-btn g-btn-sm shrink-0 ${
+                    uiSettings.showDayReport !== false ? 'g-btn-primary' : 'g-btn-secondary'
+                  }`}
+                >
+                  {uiSettings.showDayReport !== false ? 'Açık' : 'Kapalı'}
+                </button>
+              </div>
+            </section>
+
+            {/* Ses ve Titreşim */}
+            <section className="g-card-soft p-3 space-y-3" data-testid="settings-group-audio">
               <div className="flex items-center justify-between">
-                <div className="font-extrabold text-[var(--g-ink)] inline-flex items-center gap-1.5">
+                <h3 className="font-extrabold text-[var(--g-ink)] inline-flex items-center gap-1.5">
                   {uiSettings.audio.isMuted ? (
                     <VolumeX className="w-3.5 h-3.5 text-rose-600" />
                   ) : (
                     <Volume2 className="w-3.5 h-3.5 text-emerald-600" />
                   )}
-                  <span>Ses ve titreşim</span>
-                </div>
+                  <span>Ses ve Titreşim</span>
+                </h3>
                 <button
                   type="button"
                   data-testid="audio-mute-toggle"
                   aria-pressed={uiSettings.audio.isMuted}
-                  onClick={() =>
-                    handleUpdateAudioSetting({
-                      isMuted: !uiSettings.audio.isMuted,
-                    })
-                  }
+                  onClick={() => handleUpdateAudioSetting({ isMuted: !uiSettings.audio.isMuted })}
                   className={`min-h-[32px] px-2.5 rounded-lg text-[13px] font-bold border ${
                     uiSettings.audio.isMuted
                       ? 'bg-rose-600 text-white border-rose-700'
-                      : 'bg-slate-100 text-slate-700 border-slate-300'
+                      : 'bg-[var(--g-surface-2)] text-[var(--g-ink)] border-[var(--g-line)]'
                   }`}
                 >
                   {uiSettings.audio.isMuted ? 'Sessizde (Aç)' : 'Sessize Al'}
                 </button>
               </div>
-
-              <div className="space-y-3 g-card-soft p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="audio-master-volume"
-                    className="text-[13px] text-slate-700 font-medium w-24"
-                  >
-                    Genel (%{uiSettings.audio.masterVolume})
-                  </label>
-                  <input
-                    id="audio-master-volume"
-                    data-testid="audio-master-volume"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={uiSettings.audio.masterVolume}
-                    onChange={(e) =>
-                      handleUpdateAudioSetting({
-                        masterVolume: Number(e.target.value),
-                      })
-                    }
-                    className="flex-1 accent-[var(--g-green)]"
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="audio-effects-volume"
-                    className="text-[13px] text-slate-700 font-medium w-24"
-                  >
-                    Efektler (%{uiSettings.audio.effectsVolume})
-                  </label>
-                  <input
-                    id="audio-effects-volume"
-                    data-testid="audio-effects-volume"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={uiSettings.audio.effectsVolume}
-                    onChange={(e) =>
-                      handleUpdateAudioSetting({
-                        effectsVolume: Number(e.target.value),
-                      })
-                    }
-                    className="flex-1 accent-[var(--g-green)]"
-                  />
-                </div>
-                <div className="hidden">
-                  <label
-                    htmlFor="audio-music-volume"
-                    className="text-[13px] text-slate-700 font-medium w-24"
-                  >
-                    Müzik Sesi (%{uiSettings.audio.musicVolume})
-                  </label>
-                  <input
-                    id="audio-music-volume"
-                    data-testid="audio-music-volume"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={uiSettings.audio.musicVolume}
-                    onChange={(e) =>
-                      handleUpdateAudioSetting({
-                        musicVolume: Number(e.target.value),
-                      })
-                    }
-                    className="flex-1 accent-[var(--g-green)]"
-                  />
-                </div>
-                              </div>
-            </div>
-
-            {/* 1 Oyun Günü Gerçek Süre Karşılığı */}
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <label className="block font-extrabold text-[var(--g-ink)]">
-                Bir oyun günü ne kadar sürsün?
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {([15, 30, 45, 60] as RealMinutesPerGameDayOption[]).map((mins) => (
-                  <button
-                    key={`day-duration-${mins}m`}
-                    type="button"
-                    onClick={() => onSetRealMinutesPerDay(mins)}
-                    data-active={state.realMinutesPerGameDay === mins ? 'true' : 'false'}
-                    className="g-choice tabular-nums"
-                  >
-                    {mins} dk
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="audio-master-volume" className="text-[13px] text-[var(--g-ink)] font-medium w-24">
+                  Genel (%{uiSettings.audio.masterVolume})
+                </label>
+                <input
+                  id="audio-master-volume"
+                  data-testid="audio-master-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={uiSettings.audio.masterVolume}
+                  onChange={(e) => handleUpdateAudioSetting({ masterVolume: Number(e.target.value) })}
+                  className="flex-1 accent-[var(--g-green)]"
+                />
               </div>
-            </div>
-
-            {/* Hızlı başlangıç: kariyerin başında günler kısa */}
-            {onSetFastStartTempo && (
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
-                <div>
-                  <div className="font-extrabold text-[var(--g-ink)]">Hızlı başlangıç</div>
-                  <div className="text-[13px] text-slate-500" data-testid="settings-fast-start-note">
-                    {isFastStartOn(state)
-                      ? `Şirket kurana kadar 1 gün ${TEMPO_EARLY_MINUTES} dk, halka arza kadar ${TEMPO_COMPANY_MINUTES} dk. Şu an: ${effectiveRealMinutesPerGameDay(state)} dk`
-                      : `Kapalı: her zaman ${state.realMinutesPerGameDay} dk`}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  data-testid="settings-fast-start-toggle"
-                  aria-pressed={isFastStartOn(state)}
-                  onClick={() => onSetFastStartTempo(!isFastStartOn(state))}
-                  className={`g-btn ${isFastStartOn(state) ? 'g-btn-primary' : 'g-btn-secondary'} px-4 min-h-[44px]`}
-                >
-                  {isFastStartOn(state) ? 'Açık' : 'Kapalı'}
-                </button>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="audio-effects-volume" className="text-[13px] text-[var(--g-ink)] font-medium w-24">
+                  Efektler (%{uiSettings.audio.effectsVolume})
+                </label>
+                <input
+                  id="audio-effects-volume"
+                  data-testid="audio-effects-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={uiSettings.audio.effectsVolume}
+                  onChange={(e) => handleUpdateAudioSetting({ effectsVolume: Number(e.target.value) })}
+                  className="flex-1 accent-[var(--g-green)]"
+                />
               </div>
-            )}
+            </section>
 
-            {/* Bina Paneli Açıkken Otomatik Duraklatma Seçeneği */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
-              <div>
-                <div className="font-extrabold text-[var(--g-ink)]">
-                  Panel Açıkken Otomatik Duraklat
-                </div>
-                <div className="text-[13px] text-slate-500">
-                  Bina yönetim penceresi açıldığında oyun saatini duraklatır
-                </div>
-              </div>
+            {/* Kayıt ve Veri */}
+            <section className="g-card-soft p-3 space-y-2" data-testid="settings-group-data">
+              <h3 className="font-extrabold text-[var(--g-ink)]">Kayıt ve Veri</h3>
               <button
                 type="button"
-                data-testid="toggle-autopause-sheet-btn"
-                aria-pressed={autoPauseOnSheetOpen}
-                onClick={() => setAutoPauseOnSheetOpen((prev) => !prev)}
-                className={`min-h-[38px] px-3 rounded-xl font-bold border ${
-                  autoPauseOnSheetOpen
-                    ? 'bg-emerald-600 text-white border-emerald-700'
-                    : 'bg-slate-100 text-slate-700 border-slate-300'
-                }`}
+                onClick={() => {
+                  onManualSave();
+                  setIsSettingsModalOpen(false);
+                }}
+                className="g-btn g-btn-secondary w-full"
               >
-                {autoPauseOnSheetOpen ? 'Açık' : 'Kapalı'}
+                <Save className="w-4 h-4" />
+                <span>Oyunu Kaydet</span>
               </button>
-            </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <div className="font-extrabold text-[var(--g-ink)]">
-                Kayıt
-              </div>
-              <div className="grid grid-cols-1 gap-2">
+              {!resetConfirmOpen ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onManualSave();
-                    setIsSettingsModalOpen(false);
-                  }}
-                  className="g-btn g-btn-secondary w-full"
+                  data-testid="tycoon-reset-game-btn"
+                  onClick={() => setResetConfirmOpen(true)}
+                  className="w-full min-h-[48px] px-3 rounded-2xl text-[var(--g-red)] font-extrabold inline-flex items-center justify-center gap-1.5"
                 >
-                  <Save className="w-4 h-4" />
-                  <span>Oyunu Kaydet</span>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Oyunu Sıfırla (Yeni Oyun: ₺100.000)</span>
                 </button>
-              </div>
+              ) : (
+                <div
+                  className="rounded-2xl border border-rose-300 bg-rose-50 p-3 space-y-2"
+                  data-testid="tycoon-reset-confirm"
+                  role="alert"
+                >
+                  <div className="font-extrabold text-rose-700">Emin misin? Tüm ilerleme silinecek.</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="tycoon-reset-cancel-btn"
+                      onClick={() => setResetConfirmOpen(false)}
+                      className="g-btn g-btn-secondary"
+                    >
+                      Vazgeç
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tycoon-reset-confirm-btn"
+                      onClick={() => {
+                        setResetConfirmOpen(false);
+                        onResetSimulation();
+                        setIsSettingsModalOpen(false);
+                      }}
+                      className="g-btn bg-rose-600 text-white font-extrabold"
+                    >
+                      Evet, sıfırla
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {saveManagement && <SaveManagementSection {...saveManagement} />}
               <details className="group rounded-2xl bg-[var(--g-surface-2)] px-3 py-2">
                 <summary className="cursor-pointer list-none min-h-[40px] flex items-center justify-between text-[13px] font-extrabold text-[var(--g-muted)]">
@@ -1104,47 +1177,33 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
                   <span className="transition-transform group-open:rotate-180">⌄</span>
                 </summary>
                 <div className="space-y-2 pb-1">
-                <button
-                  type="button"
-                  data-testid="tycoon-simulate-offline-btn"
-                  onClick={() => {
-                    onSimulateOfflineProgress();
-                    setIsSettingsModalOpen(false);
-                  }}
-                  className="g-btn g-btn-secondary g-btn-sm w-full"
-                >
-                  <Clock className="w-4 h-4" />
-                  <span>Çevrimdışı ilerlemeyi dene</span>
-                </button>
-
-              <button
-                type="button"
-                data-testid="settings-switch-developer-btn"
-                onClick={() => {
-                  setIsSettingsModalOpen(false);
-                  onSwitchToDeveloperDashboard();
-                }}
-                className="g-btn g-btn-secondary g-btn-sm w-full"
-              >
-                <Code2 className="w-4 h-4" />
-                <span>Geliştirici paneli</span>
-              </button>
+                  <button
+                    type="button"
+                    data-testid="tycoon-simulate-offline-btn"
+                    onClick={() => {
+                      onSimulateOfflineProgress();
+                      setIsSettingsModalOpen(false);
+                    }}
+                    className="g-btn g-btn-secondary g-btn-sm w-full"
+                  >
+                    <Clock className="w-4 h-4" />
+                    <span>Çevrimdışı ilerlemeyi dene</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-switch-developer-btn"
+                    onClick={() => {
+                      setIsSettingsModalOpen(false);
+                      onSwitchToDeveloperDashboard();
+                    }}
+                    className="g-btn g-btn-secondary g-btn-sm w-full"
+                  >
+                    <Code2 className="w-4 h-4" />
+                    <span>Geliştirici paneli</span>
+                  </button>
                 </div>
               </details>
-
-              <button
-                type="button"
-                data-testid="tycoon-reset-game-btn"
-                onClick={() => {
-                  onResetSimulation();
-                  setIsSettingsModalOpen(false);
-                }}
-                className="w-full min-h-[48px] px-3 rounded-2xl text-[var(--g-red)] font-extrabold inline-flex items-center justify-center gap-1.5"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Oyunu Sıfırla (Yeni Oyun: ₺100.000)</span>
-              </button>
-            </div>
+            </section>
           </div>
         </div>
       )}

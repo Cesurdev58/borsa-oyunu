@@ -84,6 +84,7 @@ interface BuildingDetailSheetProps extends BuildingDetailActions {
   buildingId: CityBuildingId | null;
   state: SimulationState;
   initialCompanySubTab?: 'OZET' | 'URETIM' | 'CALISANLAR' | 'FINANS' | 'GELISIM';
+  manageRequest?: BuildingDetailContentProps['manageRequest'];
   onClose: () => void;
   onOpenBuilding: (id: CityBuildingId) => void;
 }
@@ -120,8 +121,8 @@ const BUILDING_SHEET_HEADERS: Record<
     iconBoxClass: 'bg-orange-100 border-orange-300 text-orange-800',
   },
   OYUNCU_OFISI: {
-    title: 'Oyuncu Ofisi & Portföy Yönetimi',
-    subtitle: 'Net varlık denklemi, portföy pozisyonları ve işlem geçmişi',
+    title: 'Dükkânlarım & İşletme Yönetimi',
+    subtitle: 'Stok, ekip, fiyatlandırma ve şube büyümesi',
     Icon: Building2,
     accentClass: 'border-t-4 border-t-sky-600 bg-sky-50/40',
     iconBoxClass: 'bg-sky-100 border-sky-300 text-sky-800',
@@ -183,7 +184,15 @@ export const BuildingDetailSheet: React.FC<BuildingDetailSheetProps> =
 
     if (!buildingId) return null;
 
-    const header = BUILDING_SHEET_HEADERS[buildingId];
+    const baseHeader = BUILDING_SHEET_HEADERS[buildingId];
+    // Belirli bir dükkân yönetilirken başlıkta dükkânın adı ve seviyesi görünür
+    const managedShop =
+      buildingId === 'OYUNCU_OFISI' && props.manageRequest
+        ? props.state.tradeState?.shops?.find((s) => s.shopId === props.manageRequest?.shopId)
+        : undefined;
+    const header = managedShop
+      ? { ...baseHeader, title: `${managedShop.nameTR} · Seviye ${managedShop.level}/5` }
+      : baseHeader;
     const HeaderIcon = header.Icon;
 
     const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -230,7 +239,7 @@ export const BuildingDetailSheet: React.FC<BuildingDetailSheetProps> =
             onPointerMove={handleDragMove}
             onPointerUp={handleDragEnd}
             onPointerCancel={handleDragEnd}
-            className="touch-none select-none cursor-grab active:cursor-grabbing bg-white sticky top-0 z-10 border-b border-[var(--g-line)]"
+            className="touch-none select-none cursor-grab active:cursor-grabbing bg-[var(--g-surface)] sticky top-0 z-10 border-b border-[var(--g-line)]"
           >
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto mt-2.5 sm:hidden" />
 
@@ -245,7 +254,7 @@ export const BuildingDetailSheet: React.FC<BuildingDetailSheetProps> =
                   <h2 className="g-display text-lg font-extrabold leading-tight text-[var(--g-ink)] truncate">
                     {header.title}
                   </h2>
-                  <p className="text-[13px] text-slate-500 truncate">
+                  <p className="text-[13px] text-[var(--g-muted)] truncate">
                     {header.subtitle}
                   </p>
                 </div>

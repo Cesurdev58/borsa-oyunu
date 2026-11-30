@@ -35,6 +35,7 @@ import {
 import { PROGRESSION_RULES } from '../../engine/ProgressionRules';
 import { DECISION_LIFETIME_DAYS } from '../../engine/DecisionEventEngine';
 import { CARGO_SHIPPING_CUT, INSURANCE_CUSTOMERS_PCT, TRAINING_BASKET_PCT } from '../../data/cityServices';
+import { LOGISTICS_DEPOT_DISCOUNT } from '../../data/cityBalance';
 import type { CityBuildingId, GameBottomTab } from './gameTypes';
 
 interface HowToPlayModalProps {
@@ -83,11 +84,11 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
         `Yol şöyle: Borsayı tanı (bir hisse al, başka sektörden de al, bir hisseni sat) → dükkân aç → toplam varlığın ${companyAt} olunca şirket kur → rakip şirketleri satın alıp holding ol.`,
         'Ekranın üstündeki "Sıradaki hedef" şeridi o an ne yapman gerektiğini söyler. "Git" düğmesi seni oraya götürür. Hedefi bitirince altın düğmeye dokun, ödül parası cebine girer.',
         'Üstteki para kutusuna dokununca "Zenginler listesi"ni açabilirsin. Şehrin en zenginleri arasında kaçıncı olduğunu ve bir üsttekine ne kadar kaldığını gösterir. Birini geçince kutlama çıkar.',
-        `Başlangıç hızlıdır: şirket kurana kadar bir oyun günü ${TEMPO_EARLY_MINUTES} gerçek dakika, şirketin halka açılana kadar ${TEMPO_COMPANY_MINUTES} dakika sürer. Sonra Ayarlar'da seçtiğin uzunluk (15 dk) geçerli olur. Sağ alttaki düğmeyle zamanı 2 kat hızlandırabilirsin. Uygulama kapalıyken oyun en fazla yaklaşık 2 gerçek saat ilerler.`,
+        `Başlangıç hızlıdır: şirket kurana kadar bir oyun günü ${TEMPO_EARLY_MINUTES} gerçek dakika, şirketin halka açılana kadar ${TEMPO_COMPANY_MINUTES} dakika sürer. Sonra Ayarlar'da seçtiğin uzunluk (15 dk) geçerli olur. Sağ alttaki hız kapsülünde 1x/2x düğmesiyle zamanı 2 kat hızlandırabilir, yanındaki düğmeyle oyunu duraklatabilirsin. Uygulama kapalıyken oyun en fazla 5 oyun günü (en çok 1 gerçek saat) ilerler.`,
         'Üstteki para kutusuna dokununca toplam varlığını görürsün. Zil bildirimleri, yıldız ise hangi aşamada olduğunu gösterir.',
         'Gün gece 00:00\'da döner. O an sol altta altın "Gün raporu" çıkar: dokununca şirketin, dükkânların ve borsanın o gün ne kazandırdığını görürsün.',
       ],
-      go: { label: 'Şehre dön', tab: 'city' },
+      go: { label: 'Haritaya git', tab: 'city' },
     },
     {
       id: 'market',
@@ -115,21 +116,24 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
       Icon: Store,
       points: [
         'Borsada bir hisse alıp, başka bir sektörden de alıp, bir hisseni satıp piyasayı bir gün izleyince Dükkân sekmesinden ilk dükkânını açarsın. Büfe en ucuzu, galeri en pahalısı.',
+        'Her dükkânın 1–5 arası bir yıldızı var. Yıldız dört şeye bakar: rafta her çeşit var mı, fiyat adil mi, raf gün boyu dolu mu, çalışan ve dükkân bakımlı mı. Vitrindeki ★ rozetine dokununca karneyi ve müşteri yorumlarını görürsün; 4,3 ★ üstünde müşteri ve sepet artar, 2,5 ★ altında müşteri kaçar.',
         `İlk dükkânın büfeyse onu önce kendin çalıştırırsın (müşteri kapasitesi %${Math.round(OWNER_STAFF_CAPACITY * 100)}). Yönet → Çalışanlar'dan ilk çalışanını ${FIRST_EMPLOYEE_HIRE_FEE_BUFE.toLocaleString('tr-TR')} ₺ ile işe alınca dükkân tam kapasiteye çıkar. Dükkân açarken önerilen işletme sermayesini (büfe için ${RECOMMENDED_WORKING_CAPITAL_BUFE.toLocaleString('tr-TR')} ₺) elinde bırak; altına inersen uyarı çıkar.`,
         'Her dükkânın kendi kasası vardır. Mal alımı ve maaşlar oradan ödenir. Kasa azalınca cebinden para koy, kâr birikince "Kâr al" de.',
         'Raf boşsa satış olmaz. "Rafları doldur" en ucuz toptancıdan mal ısmarlar. Mal birkaç günde gelir; gelene kadar "Yolda" yazar.',
         'Fiyat, çalışan ve dükkân büyütme için dükkân kartındaki "Yönet" düğmesine dokun.',
-        'Şehir haritasında dükkânının üstünde altın para baloncuğu çıkarsa kasada fazla para birikmiştir: dokun, kâr cebine gelir (kasada işletme payı kalır). Beyaz kutu baloncuğu raflar boş demektir: dokununca raflar dolar.',
+        'Dükkân sekmesinin en üstündeki şehir düğmesi bulunduğun şehrin adını gösterir. Dokununca varlığın olan şehirler açılır; seçtiğin şehrin dükkânları aşağıda listelenir. Şirket sekmesinde de aynı düğmeyle şehirdeki şirket şubelerini görürsün.',
+        'Dükkân sekmesinin altındaki "Ek geliştirmeler" düğmesi altı yardımcı hizmeti açar (ikinci el pazarı, belediye, güneş paneli, akademi, sağlık sigortası, lojistik). İlk dükkânınla kullanılır.',
         'Her dükkân türünün çalışma saati vardır (büfe 07:00–23:00, galeri 09:00–19:00 gibi). Dükkân açıkken satış gün boyu parça parça gelir, para hemen dükkân kasasına girer; kira ve maaş gece yarısı düşer.',
         'Olağanüstü olaylar dükkânları da etkiler: savaşta galeriye daha az, markete daha çok müşteri gelir, toptancı fiyatları artar. Etkisi yaklaşık bir hafta sürer.',
         'Yönet → Geliştir ekranında seviye yükseltmenin yanında 6 küçük yükseltme var (tabela, vitrin, ikinci kasa, reklam…). Her biri "+%3 müşteri" gibi etkisini yazar; pahalı olanlar dükkân seviyesi yükselince açılır.',
         `${MANAGER_MIN_SHOP_LEVEL}. seviyeye gelen dükkâna müdür tutabilirsin. Rafları kendisi doldurur, kârı sana gönderir; karşılığında kârın biraz azalır.`,
         'Aynı türden çok dükkân açma, müşteriyi paylaşırlar. Farklı türler açmak daha kârlı.',
-        'Şehirdeki İkinci El Pazarı\'nda fazla malını hemen satabilirsin (alış fiyatının altında) ve ucuz ikinci el eşya alabilirsin: yenisinin yarı fiyatı, ama 60 gün sonra eskir.',
-        'Belediye\'de mahalle projelerine katkı verirsen bütün dükkânlarına kalıcı müşteri ve itibar gelir. Trafo\'dan dükkânına güneş paneli kurarsan günlük giderin %20 azalır.',
-        `Akademi'de çalışanlarını eğit: bir kez ödersin, müşteriler %${TRAINING_BASKET_PCT} daha çok harcar. Yeni işe aldığın çalışan eğitimsiz gelir, onu da eğitmen gerekir.`,
-        `Sağlık Merkezi'nde çalışanlarını sigortala: günlük küçük bir prim karşılığında +%${INSURANCE_CUSTOMERS_PCT} müşteri gelir, çalışanların zam istemez ve rakibe gitmez.`,
-        `Lojistik Merkezi'nde kargo anlaşması yap: siparişlerin %${Math.round(CARGO_SHIPPING_CUT * 100)} daha ucuz nakliyeyle ve 1 gün erken gelir. En çok manav, market ve galeriye değer.`,
+        'Ek geliştirmeler → İkinci El Pazarı\'nda fazla malını hemen satabilirsin (alış fiyatının altında) ve ucuz ikinci el eşya alabilirsin: yenisinin yarı fiyatı, ama 60 gün sonra eskir.',
+        'Ek geliştirmeler → Belediye\'de mahalle projelerine katkı verirsen bütün dükkânlarına kalıcı müşteri ve itibar gelir. Güneş paneli bölümünden dükkânına güneş paneli kurarsan günlük giderin %20 azalır.',
+        `Ek geliştirmeler → Akademi'de çalışanlarını eğit: bir kez ödersin, müşteriler %${TRAINING_BASKET_PCT} daha çok harcar. Yeni işe aldığın çalışan eğitimsiz gelir, onu da eğitmen gerekir.`,
+        `Ek geliştirmeler → Sağlık sigortası'nda çalışanlarını sigortala: günlük küçük bir prim karşılığında +%${INSURANCE_CUSTOMERS_PCT} müşteri gelir, çalışanların zam istemez ve rakibe gitmez.`,
+        `Ek geliştirmeler → Lojistik'te kargo anlaşması yap: siparişlerin %${Math.round(CARGO_SHIPPING_CUT * 100)} daha ucuz nakliyeyle ve 1 gün erken gelir. En çok manav, market ve galeriye değer.`,
+        `Başka şehirlerde dükkânın varsa Harita → şehir → Şehre Git ekranının altından şehir deposu kurabilirsin: o şehre giden malın nakliyesi %${Math.round(LOGISTICS_DEPOT_DISCOUNT * 100)} ucuzlar. Kart, son 30 günün nakliyesine göre deponun kaç günde kendini ödeyeceğini gösterir.`,
         `Ara sıra bir karar kartı çıkar (festival, denetim gibi). ${DECISION_LIFETIME_DAYS} gün içinde seçmezsen ikinci seçenek seçilmiş sayılır.`,
       ],
       go: { label: 'Dükkânlarıma git', tab: 'portfolio' },
@@ -171,7 +175,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
       title: 'Kasalar, kredi ve vergi',
       Icon: Coins,
       points: [
-        'Üç ayrı kasan var: cebin, dükkân kasaları ve şirket kasası. Aralarında Banka binasından para taşıyabilirsin.',
+        'Üç ayrı kasan var: cebin, dükkân kasaları ve şirket kasası. Aralarında alt menüdeki Banka sekmesinden para taşıyabilirsin (ilk hisseni alınca açılır).',
         'Banka kredi verir. Şirketin yoksa bireysel kredi pahalıdır; borcu zamanında ödemezsen faiz büyür.',
         'Şirket kârının bir kısmı vergiye gider. Kâr büyüdükçe vergi oranı %25\'ten yukarı çıkar.',
         `Servet vergisi: nakdin ve hisselerin toplamı ${fc(WEALTH_TAX_FREE_AMOUNT)}'yi geçerse, fazlasından yılda %${Math.round(WEALTH_TAX_ANNUAL_RATE * 100)} alınır (${WEALTH_TAX_PERIOD_DAYS} günde bir). Büyük parayı boşta tutmak yerine yatırıma çevir.`,
@@ -255,7 +259,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3" data-testid={`how-to-play-section-${current.id}`}>
           <div className="flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-2xl bg-white shadow-sm flex items-center justify-center text-[var(--g-navy-800)]">
+            <span className="w-10 h-10 rounded-2xl bg-[var(--g-surface)] shadow-sm flex items-center justify-center text-[var(--g-navy-800)]">
               <Icon className="w-5 h-5" />
             </span>
             <h3 className="g-display text-lg font-extrabold text-[var(--g-ink)]">{current.title}</h3>

@@ -27,8 +27,8 @@ export const FIRST_SHOP_MIN_NET_WORTH = 120_000;
  * Ayarlardan "Hızlı başlangıç" kapatılırsa her zaman seçilen gün uzunluğu geçerlidir.
  * Ölçüm: `npm run kariyer` (scripts/kariyer-hizi.ts) her önemli anın kaç gerçek dakikada geldiğini yazar.
  */
-export const TEMPO_EARLY_MINUTES = 2;
-export const TEMPO_COMPANY_MINUTES = 5;
+export const TEMPO_EARLY_MINUTES = 4;
+export const TEMPO_COMPANY_MINUTES = 8;
 /**
  * PORTFÖY YÖNETİCİSİ (borsa otomasyonu, engine/AutoInvestEngine.ts)
  * Bir kez işe alma ücreti; her gün sonunda kenardaki paranın fazlası eşit sepete yatırılır.
@@ -70,8 +70,14 @@ export const PRESTIGE_FIRST_SHOP_DISCOUNT_PCT = 20;
 export const PRESTIGE_POINTS_PER_STAR = 1;
 
 /** Çevrimdışı ilerleme gerçek süreyle sınırlıdır (dakika); gün sayısı gün uzunluğundan hesaplanır. */
-export const OFFLINE_MAX_REAL_MINUTES = 120;
-export const OFFLINE_MAX_GAME_DAYS_CAP = 60;
+export const OFFLINE_MAX_REAL_MINUTES = 60;
+export const OFFLINE_MAX_GAME_DAYS_CAP = 5;
+/**
+ * Sekme arka plandan dönünce (ya da sayfa açılınca) en az bu kadar gerçek saniye geçtiyse
+ * çevrimdışı ilerleme işlenir ve "Tekrar hoş geldin" penceresi açılır (`engine/OfflineResume.ts`).
+ * Daha kısa aralar sessizce atlanır (eski davranış).
+ */
+export const OFFLINE_RESUME_MIN_REAL_SECONDS = 60;
 
 /**
  * DÜKKÂN MÜDÜRÜ
@@ -81,6 +87,13 @@ export const OFFLINE_MAX_GAME_DAYS_CAP = 60;
  * kârının yaklaşık %70–85'ini kazanır. Yani müdür zahmeti alır ama elle yönetmek hâlâ biraz daha kârlıdır.
  */
 export const MANAGER_MIN_SHOP_LEVEL = 2;
+/**
+ * Haritadaki "Müdür gerekli" uyarısı: müdür tutulabilecek, müdürü olmayan kişisel dükkân dün
+ * satabileceği malın en az bu kadarını raf boşaldığı için satamadıysa (`CityOpeningQuote.shopIssueKinds`).
+ */
+export const MANAGER_NEEDED_UNMET_SHARE = 0.1;
+/** Haritadaki "Depo kapasitesi dolu" uyarısı: depo bu oranda doluysa. */
+export const WAREHOUSE_FULL_SHARE = 0.95;
 /** Müdürün sabit günlük maaşı = dükkân türünün çalışan maaşı × bu katsayı */
 export const MANAGER_WAGE_MULTIPLIER = 0.2;
 /** Müdür primi: müdürden önceki günlük kârın bu payı (yalnızca kârlı günlerde) */
@@ -209,7 +222,7 @@ export const SHOP_COLLECT_MIN = 1_000;
 /** Kayıttaki onboarding alanının sürümü */
 export const ONBOARDING_VERSION = 2;
 
-// =====================================================
+// ==============================================
 // YÜKSELTME NAKİT GÜVENLİK REZERVİ (dükkân küçük yükseltmeleri)
 // ============================================================
 /** Rezervde sayılan gider günü: kira + maaşın bu kadar günlüğü (upgradeSafetyReserve = 7 gün kira + 7 gün maaş + önerilen stok siparişi). */
@@ -241,14 +254,53 @@ export const MILESTONE_SECOND_SHOP_CASH_FACTOR = 1.3;
 /** İkinci dükkân hazırlığı ödülü: bir sonraki dükkân açılışında maliyet indirimi (%) */
 export const MILESTONE_SHOP_OPEN_DISCOUNT_PCT = 10;
 // ---------------------------------------------------------------------------
-// KADEMELİ ÇEVRİMDIŞI İLERLEME (engine/OfflineProgress.ts)
+// ÇEVRİMDIŞI İFLAS KORUMASI (engine/OfflineProgress.ts)
 // ---------------------------------------------------------------------------
-/** [sürenin bittiği gerçek saat, o dilimdeki verim]: ilk 2 sa %100, 2-4 sa %75, 4-8 sa %50, 8-12 sa %25; sonrası sayılmaz */
-export const OFFLINE_TIERS: ReadonlyArray<readonly [number, number]> = [
-  [2, 1],
-  [4, 0.75],
-  [8, 0.5],
-  [12, 0.25],
-];
 /** Çevrimdışı iflas koruması: dükkân kira+maaşı için bu kadar günlük karşılık yoksa faaliyetler durur */
 export const OFFLINE_SAFETY_RUNWAY_DAYS = 2;
+
+/**
+ * DÜKKÂN YILDIZI (1.0 ★ – 5.0 ★) VE MÜŞTERİ YORUMLARI (engine/ShopRatingEngine.ts)
+ * 4 sütun (Ürün Dengesi, Fiyat Adaleti, Raf Sürekliliği, Hizmet & Ortam), her biri 0–100, eşit ağırlık.
+ * Gün kapanışında memnuniyet (`customerSatisfaction`) bu puana doğru SHOP_RATING_BLEND kadar yaklaşır (tek günde sıçramaz).
+ * Yıldız = 1 + memnuniyet / 100 × 4. Kademe çarpanı ESKİ memnuniyet çarpanının (0,65 + memnuniyet × 0,55) YERİNE geçer;
+ * üstüne eklenmez. Kademeler arası geçiş yumuşaktır (SHOP_STAR_CUSTOMER_CURVE noktaları arasında doğrusal).
+ */
+export const SHOP_RATING_BLEND = 0.2;
+/**
+ * Denge ayarı: yıldız kademesinin müşteri × sepet çarpanı bununla çarpılır. Böylece tipik iyi yönetilen dükkân
+ * (≈4,3–4,6 ★) eski memnuniyet çarpanıyla (memnuniyet ~95 → ×1,17) aynı yerde durur; `npm run balans` geri dönüşleri
+ * değişmez. Kademe farkı (kötü dükkân −, efsane +) korunur. Ölçülerek ayarlandı.
+ */
+export const SHOP_STAR_DEMAND_CALIBRATION = 0.98;
+/**
+ * Hizmet & Ortam sütunu ağırlıkları (toplam 1). Yalnızca çalışanı tam, yükseltmesiz dükkân ~50 puan alır:
+ * böylece temel iyi dükkân ~4,4 ★ (Semtin Gözdesi) olur; Efsane Mekân yükseltme + eğitim + sigorta ister.
+ */
+export const SHOP_SERVICE_WEIGHTS = { staff: 0.6, trained: 0.12, insurance: 0.08, upgrades: 0.2 } as const;
+export const SHOP_REVIEWS_MAX = 10;
+export interface ShopStarTierDef {
+  id: 'BAD' | 'STANDARD' | 'LOVED' | 'FAVORITE' | 'LEGEND';
+  minStars: number;
+  labelTR: string;
+  customerMult: number;
+  basketMult: number;
+  /** Günlük ticari itibar bonusu (100 tavanlı) */
+  dailyReputation: number;
+}
+export const SHOP_STAR_TIERS: readonly ShopStarTierDef[] = [
+  { id: 'BAD', minStars: 1.0, labelTR: 'Kötü Şöhret', customerMult: 0.72, basketMult: 1.0, dailyReputation: 0 },
+  { id: 'STANDARD', minStars: 2.5, labelTR: 'Standart Esnaf', customerMult: 1.0, basketMult: 1.0, dailyReputation: 0 },
+  { id: 'LOVED', minStars: 3.5, labelTR: 'Sevilen Mekân', customerMult: 1.08, basketMult: 1.0, dailyReputation: 0 },
+  { id: 'FAVORITE', minStars: 4.3, labelTR: 'Semtin Gözdesi', customerMult: 1.15, basketMult: 1.05, dailyReputation: 0 },
+  { id: 'LEGEND', minStars: 4.8, labelTR: 'Efsane Mekân', customerMult: 1.22, basketMult: 1.1, dailyReputation: 1 },
+];
+/** Yumuşak geçiş: [yıldız, müşteri çarpanı, sepet çarpanı] — kademelerin ortası; aradaki yıldızlar doğrusal. */
+export const SHOP_STAR_CURVE: ReadonlyArray<readonly [number, number, number]> = [
+  [1.0, 0.72, 1.0],
+  [2.0, 0.72, 1.0],
+  [3.0, 1.0, 1.0],
+  [3.85, 1.08, 1.0],
+  [4.5, 1.15, 1.05],
+  [4.9, 1.22, 1.1],
+];

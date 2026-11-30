@@ -7,7 +7,7 @@ import React, { useEffect } from 'react';
 import { Clock, Sparkles, X } from 'lucide-react';
 import { play } from './ui/feedback';
 import { OfflineProgressSummary } from '../../models/simulation';
-import { deriveDeterministicOfflineWarningItems } from './city/questAndHudLogic';
+import { deriveDeterministicOfflineWarningItems } from './ui/questAndHudLogic';
 
 interface OfflineProgressModalProps {
   summary: OfflineProgressSummary | null;
@@ -57,7 +57,7 @@ export const OfflineProgressModal: React.FC<OfflineProgressModalProps> =
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="celebration-in w-full max-w-sm overflow-hidden flex flex-col max-h-[90vh] rounded-[26px] bg-white shadow-2xl"
+          className="celebration-in w-full max-w-sm overflow-hidden flex flex-col max-h-[90vh] rounded-[26px] bg-[var(--g-surface)] shadow-2xl"
         >
           <div className="g-hero rounded-none px-5 pt-6 pb-5 text-center">
             <button
@@ -116,13 +116,6 @@ export const OfflineProgressModal: React.FC<OfflineProgressModalProps> =
               {summary.newsGenerated > 0 && <span className="g-pill bg-[var(--g-surface-2)]">{summary.newsGenerated} yeni haber</span>}
               {summary.ordersExpired > 0 && <span className="g-pill bg-[#ffe9e8] text-[var(--g-red-dark)]">{summary.ordersExpired} emrin süresi doldu</span>}
             </div>
-            {summary.efficiency !== undefined && summary.efficiency > 0 && (
-              <div className="g-tip" data-testid="offline-efficiency-note">
-                Uzun süre uzak kalınca kazanç azalır: ilk 2 saat %100, 2–4 saat %75, 4–8 saat %50, 8–12 saat %25.
-                Bu sefer ortalama verim <strong>%{Math.round(summary.efficiency * 100)}</strong>
-                {summary.overLimit ? ' (12 saatten fazlası sayılmadı)' : ''}.
-              </div>
-            )}
             {summary.pause && (
               <div
                 role="alert"

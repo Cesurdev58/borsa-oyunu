@@ -9,7 +9,7 @@ import { SimulationEngine } from '../../engine/SimulationEngine';
 import { CAREER_GOALS, claimCareerGoal, goalReward } from '../../engine/CareerGoals';
 import { trackMilestonesDayClose } from '../../engine/Milestones';
 import { trainShopStaff } from '../../engine/CityServices';
-import { getOpeningAdvice, openingDiscountInfo } from '../../engine/ShopOnboarding';
+import { getCityExpansionQuote } from '../../engine/CityExpansionQuote';
 import { SHOP_TEMPLATES } from '../../engine/TradeAndShopEngine';
 import { startNewCity } from '../../engine/PrestigeEngine';
 import { ACHIEVEMENTS, getAchievements, stepAchievementsDayClose } from '../../engine/Achievements';
@@ -136,37 +136,22 @@ test('C) Rezerve borsa emri yedekten sonra da rezerve kalır', () => {
 });
 
 // ------------------------------- D) Açılış indirimi -------------------------------
-test('D) Prestijli oyuncu: ilk dükkân %20 prestij indirimi, kilometre taşı indirimi tüketilmez ve sonraki dükkâna kalır; indirimler birleşmez', () => {
+test('D) Prestijli oyuncu: ilk dükkân prestij indirimi, hedef ödülü indirimi tüketilmez ve sonraki dükkâna kalır; indirimler birleşmez', () => {
   const old = new SimulationEngine(20261104, 60_000_000);
   const eng = startNewCity(old.getState(), make).engine!;
   const st = eng.getState();
   st.milestones!.shopOpenDiscountPct = 10;
-  const info = openingDiscountInfo(st);
-  assert.equal(info.applied, 'PRESTIGE');
-  assert.equal(info.appliedPct, 20);
-  assert.equal(info.waitingMilestonePct, 10);
-  assert.match(info.textTR, /Prestij indirimi/);
-  assert.match(info.textTR, /sonraki dükkân/);
-  // Tavsiye de indirimli kurulum maliyetini kullanır
-  const adv = getOpeningAdvice(st, 'MANAV', 0, 0);
-  assert.ok(Math.abs(adv.setupCost - setupOf('MANAV') * 0.8) < 0.01);
-  // Gerçek açılış: yalnızca %20 (not %28/%30)
-  const c0 = st.cash;
-  assert.equal(eng.openShop({ shopType: 'MANAV', initialCashFloat: 0 }).success, true);
-  assert.ok(Math.abs(c0 - st.cash - setupOf('MANAV') * 0.8) < 1, 'ilk dükkân yalnızca %20 indirimli');
-  assert.equal(st.milestones!.shopOpenDiscountPct, 10, 'kilometre taşı hakkı korundu');
-  // İkinci dükkân: yalnızca kilometre taşı %10; prestij yok
-  const info2 = openingDiscountInfo(st);
-  assert.equal(info2.applied, 'MILESTONE');
-  assert.equal(info2.appliedPct, 10);
-  const c1 = st.cash;
-  assert.equal(eng.openShop({ shopType: 'MANAV', initialCashFloat: 0 }).success, true);
-  assert.ok(Math.abs(c1 - st.cash - setupOf('MANAV') * 0.9) < 1, 'ikinci dükkân %10');
-  assert.equal(st.milestones!.shopOpenDiscountPct, 0, 'hak bir kez tüketildi');
-  const c2 = st.cash;
-  eng.openShop({ shopType: 'MANAV', initialCashFloat: 0 });
-  assert.ok(Math.abs(c2 - st.cash - setupOf('MANAV')) < 1, 'üçüncü dükkân tam fiyat');
-  assert.equal(openingDiscountInfo(st).applied, null);
+  const cityId = st.headquartersCityId ?? 'istanbul';
+  const q1 = getCityExpansionQuote(st, cityId, 'MANAV', { workingCash: 0, reservedCash: 0 });
+  assert.equal(q1.discountKind, 'PRESTIGE');
+  assert.equal(q1.milestoneDiscount, 0, 'ilk dükkânda indirimler birleşmez');
+  assert.equal(eng.openShop({ shopType: 'MANAV', cityId, initialCashFloat: 0 } as never).success, true);
+  assert.equal(st.milestones!.shopOpenDiscountPct, 10, 'hedef ödülü indirimi korundu');
+  const q2 = getCityExpansionQuote(st, cityId, 'MANAV', { workingCash: 0, reservedCash: 0 });
+  assert.equal(q2.discountKind, 'MILESTONE');
+  assert.equal(q2.prestigeDiscount, 0, 'ikinci dükkânda prestij yok');
+  assert.equal(eng.openShop({ shopType: 'MANAV', cityId, initialCashFloat: 0 } as never).success, true);
+  if (q2.milestoneDiscountSource === 'GOAL') assert.equal(st.milestones!.shopOpenDiscountPct, 0, 'hak bir kez tüketildi');
 });
 
 // ------------------------------- E) Ücretsiz eğitim önceliği -------------------------------
@@ -271,7 +256,7 @@ test('F6) Çevrimdışı beklemiş kayıt yüklenir ve çevrimdışı ilerleme g
   const back = check(eng, 'F6');
   const sum = back.processOfflineProgress('2026-03-01T00:00:00.000Z', '2026-03-01T06:00:00.000Z');
   assert.ok(Number.isFinite(back.getState().netWorth));
-  assert.ok((sum.efficiency ?? 0) > 0 && (sum.efficiency ?? 1) < 1, '6 saatte verim kademeli düştü');
+  assert.ok(sum.gameDaysAdvanced <= 5, 'çevrimdışı en çok 5 oyun günü sayılır');
 });
 test('F7) Kısıtlı işletme bakiyeli eski kayıt', () => {
   const eng = new SimulationEngine(7, 300_000);

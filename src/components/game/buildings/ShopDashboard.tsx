@@ -7,16 +7,20 @@
  */
 
 import { liveShopToday } from '../../../engine/ShopSales';
+import { getShopStarTier, shopStars } from '../../../engine/ShopRatingEngine';
 import { shopOpenStatus } from '../../../data/shopHours';
-import { Check, Plus, UserCog } from 'lucide-react';
-import React, { useMemo } from 'react';
+import { Plus, Star, UserCog } from 'lucide-react';
+import React from 'react';
 import type { SimulationState } from '../../../models/simulation';
+import type { CityId } from '../../../models/cities';
 import type { ShopType } from '../../../models/trade';
 import { TradeAndShopEngine } from '../../../engine/TradeAndShopEngine';
 import { planShopRestock } from '../../../engine/ShopRestockPlanner';
 import { FirstShopGateCard } from '../ui/FirstShopGateCard';
 import type { EsnafAndTradeActionsProps } from '../EsnafAndTradePanel';
 import { SHOP_EMOJI } from '../ui/shopEmoji';
+import { ShopScene } from '../ui/ShopScene';
+import { STOREFRONT_PALETTES } from '../ui/ShopStorefront';
 export { SHOP_EMOJI };
 
 
@@ -33,6 +37,8 @@ interface ShopDashboardProps {
   formatCurrency: (v: number) => string;
   onPlaceProcurementOrder: EsnafAndTradeActionsProps['onPlaceProcurementOrder'];
   onManage: (shopId: string | null) => void;
+  /** Seçili şehir (Dükkân sekmesindeki şehir butonu); verilmezse ya da 'ALL' ise bütün dükkânlar. */
+  cityFilter?: CityId | 'ALL';
 }
 
 export const ShopDashboard: React.FC<ShopDashboardProps> = ({
@@ -41,80 +47,29 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   formatCurrency,
   onPlaceProcurementOrder,
   onManage,
+  cityFilter,
 }) => {
-  const trade = useMemo(
-    () => TradeAndShopEngine.ensureTradeUniverseState(state),
-    [state]
-  );
+  const trade = TradeAndShopEngine.ensureTradeUniverseState(state);
 
   if (trade.shops.length === 0) {
     return <FirstShopGateCard state={state} onOpenShopPicker={() => onManage(null)} />;
   }
 
-  // Bugünün görevleri: kayıt tutmadan, dükkânların anlık durumundan türetilir.
-  // Müdürlü dükkânların rafını müdür doldurur; görev yalnızca oyuncunun yönettiği dükkânlara bakar.
-  const fills = trade.shops.filter((sh) => !sh.manager).map((sh) => {
-    const used = sh.inventoryBatches.reduce((a, b) => a + b.quantity, 0);
-    return used / Math.max(1, sh.shelfCapacity);
-  });
-  const shelvesOk = fills.every((f) => f >= 0.5);
-  const lowCount = fills.filter((f) => f < 0.5).length;
   const nowMin = state.minutesIntoCurrentDay ?? 0;
-  const profitOk = trade.shops.some(
-    (sh) => liveShopToday(sh, state.day, nowMin).profit > 0
-  );
-  const dailyTasks = [
-    {
-      id: 'shelves',
-      done: shelvesOk,
-      text: shelvesOk
-        ? 'Raflar yarıdan fazla dolu'
-        : `${lowCount} dükkânın rafı yarıdan az dolu — mal al`,
-      emoji: '📦',
-    },
-    {
-      id: 'profit',
-      done: profitOk,
-      text: profitOk ? 'Bugün kâra geçtin' : 'Bugün kâra geç: raflar dolu olsun, satış gelsin',
-      emoji: '💰',
-    },
-  ];
-  const doneCount = dailyTasks.filter((t) => t.done).length;
+  // Şehir filtresi (Dükkân sekmesindeki şehir butonu): şehri olmayan eski dükkân merkez şehirde sayılır.
+  const shops = cityFilter && cityFilter !== 'ALL'
+    ? trade.shops.filter((sh) => (sh.cityId ?? state.headquartersCityId) === cityFilter)
+    : trade.shops;
 
   return (
     <div className="space-y-3" data-testid="shop-dashboard">
-      <div
-        data-testid="daily-tasks-card"
-        className="g-card p-3 space-y-2"
-      >
-        <div className="flex items-center justify-between">
-          <span className="g-section-title text-base">Bugünün görevleri</span>
-          <span className="g-pill bg-[#e8ecfb] text-[var(--g-navy-600)] tabular-nums">
-            {doneCount}/{dailyTasks.length}
-          </span>
+      {shops.length === 0 && (
+        <div data-testid="shop-dashboard-city-empty" className="g-card p-4 text-center text-sm font-bold text-[var(--g-muted)]">
+          Bu şehirde henüz dükkânın yok.
         </div>
-        {dailyTasks.map((t) => (
-          <div
-            key={t.id}
-            data-testid={`daily-task-${t.id}`}
-            data-done={t.done ? 'true' : 'false'}
-            className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-bold ${
-              t.done ? 'bg-[#ecfaf3] text-[var(--g-green-dark)]' : 'bg-[var(--g-surface-2)] text-[var(--g-ink)]'
-            }`}
-          >
-            <span
-              className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center ${
-                t.done ? 'bg-[var(--g-green)] text-white' : 'border-2 border-[#c8cfdf]'
-              }`}
-            >
-              {t.done && <Check className="w-4 h-4" strokeWidth={3.2} />}
-            </span>
-            <span>{t.text}</span>
-          </div>
-        ))}
-      </div>
+      )}
 
-      {trade.shops.map((shop, i) => {
+      {shops.map((shop, i) => {
         const used = shop.inventoryBatches.reduce((s, b) => s + b.quantity, 0);
         const fillPct = Math.min(
           100,
@@ -135,10 +90,23 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             data-testid={`shop-card-${shop.shopId}`}
             className="g-card overflow-hidden"
           >
-            <div
-              className="g-hero rounded-none rounded-t-[17px] p-3 flex items-center gap-3"
+            <button
+              type="button"
+              aria-label={`${shop.nameTR} dükkânını yönet`}
+              onClick={() => onManage(shop.shopId)}
+              className="block w-full overflow-hidden rounded-t-[17px]"
             >
-              <span className="w-12 h-12 shrink-0 rounded-2xl bg-white/10 border border-white/10 flex items-center justify-center text-[28px]">{SHOP_EMOJI[shop.shopType] ?? '🏪'}</span>
+              <ShopScene
+                shopType={shop.shopType}
+                fillRatio={fillPct / 100}
+                open={openNow.open}
+                goods={(STOREFRONT_PALETTES[shop.shopType] ?? STOREFRONT_PALETTES.BUFE).goods}
+                cropSky
+              />
+            </button>
+            <div
+              className="g-hero rounded-none p-3 flex items-center gap-3"
+            >
               <div className="min-w-0 flex-1">
                 <div className="g-display font-extrabold text-[17px] leading-tight truncate">{shop.nameTR}</div>
                 <div className="text-[13px] font-semibold text-white/65 flex items-center gap-1.5 flex-wrap">
@@ -153,6 +121,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   </span>
                 </div>
               </div>
+              <span
+                data-testid={`shop-card-stars-${shop.shopId}`}
+                title={getShopStarTier(shopStars(shop)).labelTR}
+                className="g-pill shrink-0 bg-white/15 text-white"
+              >
+                <Star className="w-3.5 h-3.5 fill-[var(--g-gold)] text-[var(--g-gold)]" />
+                <span className="tabular-nums">{shopStars(shop).toFixed(1)}</span>
+              </span>
               {shop.manager && (
                 <span
                   data-testid={`shop-card-manager-badge-${shop.shopId}`}
@@ -166,16 +142,16 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             <div className="p-3 space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 <div className="g-card-soft p-2.5">
-                  <div className="text-[13px] text-slate-500">Bugünkü satış</div>
+                  <div className="text-[13px] text-[var(--g-muted)]">Bugünkü satış</div>
                   <div
                     data-testid={`shop-card-live-revenue-${shop.shopId}`}
-                    className="font-extrabold text-slate-900 tabular-nums"
+                    className="font-extrabold text-[var(--g-ink)] tabular-nums"
                   >
                     {formatCurrency(today.revenue)}
                   </div>
                 </div>
                 <div className="g-card-soft p-2.5">
-                  <div className="text-[13px] text-slate-500">Bugünkü kâr</div>
+                  <div className="text-[13px] text-[var(--g-muted)]">Bugünkü kâr</div>
                   <div
                     className={`font-extrabold tabular-nums ${
                       profit >= 0 ? 'text-emerald-600' : 'text-rose-600'
@@ -188,7 +164,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               </div>
               <div
                 data-testid={`shop-card-yesterday-${shop.shopId}`}
-                className="-mt-1 text-[13px] text-slate-500 tabular-nums"
+                className="-mt-1 text-[13px] text-[var(--g-muted)] tabular-nums"
               >
                 Dün: {formatCurrency(shop.todaySalesRevenue)} satış ·{' '}
                 <span className={shop.todayNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
@@ -198,7 +174,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               </div>
 
               <div>
-                <div className="flex justify-between text-sm font-semibold text-slate-700">
+                <div className="flex justify-between text-sm font-semibold text-[var(--g-ink)]">
                   <span>Raf doluluğu</span>
                   <span className={low ? 'text-rose-600' : ''}>
                     %{fillPct}
@@ -258,7 +234,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </button>
               </div>
               {plan.orders.length > 0 && (
-                <div className="text-[13px] text-slate-500 text-center">
+                <div className="text-[13px] text-[var(--g-muted)] text-center">
                   Yaklaşık {formatCurrency(plan.totalCost)}
                 </div>
               )}
@@ -271,7 +247,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         type="button"
         data-testid="shop-dashboard-add"
         onClick={() => onManage(null)}
-        className="w-full min-h-[56px] rounded-[18px] border-2 border-dashed border-[#c8cfdf] bg-white/60 text-[var(--g-navy-600)] font-extrabold active:scale-[.98] inline-flex items-center justify-center gap-2"
+        className="w-full min-h-[56px] rounded-[18px] border-2 border-dashed border-[var(--g-line-strong)] bg-[var(--g-surface-2)] text-[var(--g-ink)] font-extrabold active:scale-[.98] inline-flex items-center justify-center gap-2"
       >
         <Plus className="w-5 h-5" strokeWidth={3} /> Yeni dükkân aç
       </button>

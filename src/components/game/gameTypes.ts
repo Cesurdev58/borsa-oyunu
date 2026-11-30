@@ -16,6 +16,7 @@ export type GameBottomTab =
   | 'city'
   | 'market'
   | 'company'
+  | 'bank'
   | 'news'
   | 'portfolio';
 
@@ -28,6 +29,13 @@ export type CityBuildingId =
   | 'FABRIKA'
   | 'ARGE_MERKEZI'
   | 'HOLDING_MERKEZI';
+
+export type CompanySubTabRoute =
+  | 'OZET'
+  | 'URETIM'
+  | 'CALISANLAR'
+  | 'FINANS'
+  | 'GELISIM';
 
 export type GameNotificationCategory =
   | 'ORDER_FILLED'
@@ -190,7 +198,7 @@ export function deriveCityBuildingsFromState(
     },
     {
       id: 'OYUNCU_OFISI',
-      title: 'Oyuncu Ofisi',
+      title: 'Dükkân Yönetimi',
       shortTag: `Aşama ${state.stage}/4`,
       districtLabel: 'Merkez Plaza',
       level: state.stage,

@@ -12,6 +12,9 @@
 import type { ShopType } from '../models/trade';
 
 /** Fazla mal ikinci el pazarına alış maliyetinin bu kadarına satılır (hep zararına: kâr kapısı olmasın). */
+/** Şehir hizmetleri ("Ek geliştirmeler" penceresindeki altı bölüm). */
+export type CityServiceId = 'IKINCI_EL' | 'BELEDIYE' | 'ENERJI' | 'AKADEMI' | 'SAGLIK' | 'LOJISTIK';
+
 export const SECONDHAND_SELL_RATE = 0.6;
 /** İkinci el eşya, yenisinin bu kadarı fiyatına satılır */
 export const USED_UPGRADE_PRICE_SHARE = 0.5;
@@ -74,14 +77,14 @@ export const TRAINING_BASKET_PCT = 6;
  * (küçük yükseltmelerle aynı ölçü).
  */
 export const TRAINING_COST_SHARE: Record<ShopType, number> = {
-  BUFE: 0.14,
-  MANAV: 0.29,
-  KAFE: 0.45,
-  GIYIM_MAGAZASI: 0.16,
-  ELEKTRONIK_MAGAZASI: 0.32,
-  MOBILYA_MAGAZASI: 0.16,
-  MARKET: 0.27,
-  OTOMOBIL_GALERISI: 0.33,
+  BUFE: 0.21,
+  MANAV: 0.55,
+  KAFE: 0.94,
+  GIYIM_MAGAZASI: 0.37,
+  ELEKTRONIK_MAGAZASI: 0.53,
+  MOBILYA_MAGAZASI: 0.28,
+  MARKET: 0.54,
+  OTOMOBIL_GALERISI: 0.28,
 };
 
 // ---------------------------------------------------------------------------

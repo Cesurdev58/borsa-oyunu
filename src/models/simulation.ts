@@ -49,11 +49,6 @@ export interface OfflineProgressSummary {
   startNetWorth: number;
   endNetWorth: number;
   warnings: string[];
-  /** Çevrimdışı ilerlemenin ortalama verimi (0–1; kademeli: ilk 2 sa %100 … 8–12 sa %25) */
-  efficiency?: number;
-  /** Sayılan gerçek çevrimdışı dakika (en çok 12 sa) ve 12 saati aştı mı */
-  countedRealMinutes?: number;
-  overLimit?: boolean;
   /** İflas sınırında durduysa neden ve ne yapılacağı (oyuncu dönünce karar verir) */
   pause?: import('../engine/OfflineProgress').OfflinePause;
 }
@@ -245,6 +240,18 @@ export interface CitySavedState {
 }
 
 export interface SimulationState {
+  /** Oyuncunun kariyere başladığı il (eski kayıtta merkez şehir seçilince atanır; Faz 5'te yeni kariyerde seçilir) */
+  playerStartCityId?: import('./cities').CityId;
+  /** Haritada seçili il (arayüz durumu; Faz 3'te kullanılır) */
+  selectedMapCityId?: import('./cities').CityId;
+  /** Şirket merkezinin bulunduğu il (eski kayıtta oyuncu seçer; yoksa merkez işareti çizilmez) */
+  headquartersCityId?: import('./cities').CityId;
+  /** Harita kamerası: pan/zoom (Faz 3'te kullanılır) */
+  turkeyMapView?: import('./cities').TurkeyMapViewState;
+  /** Eski kayıtların şehir geçişi durumu (engine/CityMigration.ts); alan yoksa geçiş gerekmiyor */
+  cityMigration?: import('./cities').CityMigrationState;
+  /** Şehir genişlemesi: kazanılan/kullanılan kilometre taşı açılış indirimleri (eski kayıtta yok = 0/0) */
+  cityExpansion?: { milestonesEarned: number; milestonesUsed: number };
   /** Karar kartları (eski kayıtlarda yoktur; motor gerektiğinde oluşturur) */
   decisionEvents?: import('./decisions').DecisionEventsState;
   /** Servet vergisi kayıtları (eski kayıtlarda yoktur) */

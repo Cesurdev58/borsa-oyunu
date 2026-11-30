@@ -4,7 +4,7 @@
  */
 
 import * as PrestigeEngine from './engine/PrestigeEngine';
-import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useCallback, useEffect, Suspense, lazy, useMemo } from 'react';
 import {
   SimulationEngine,
   SimulationStage,
@@ -32,11 +32,10 @@ import {
 import { SaveBackups } from './state/SaveBackups';
 import { exportSaveFile, importSaveFile, SaveFileError } from './state/SaveFile';
 import { SimulationStore } from './state/simulationStore';
-import { MarketTerminalView } from './components/MarketTerminalView';
-import { CompanyIpoView } from './components/CompanyIpoView';
-import { TakeoverHoldingView } from './components/TakeoverHoldingView';
-import { MathAndSimulationLabView } from './components/MathAndSimulationLabView';
+import { resumeOfflineProgress } from './engine/OfflineResume';
 import { TycoonGameView } from './components/game/TycoonGameView';
+import { HeadquartersSelectionModal } from './components/game/HeadquartersSelectionModal';
+import { StartCityScreen } from './components/game/turkeyMap/StartCityScreen';
 import {
   AppViewMode,
   GameNotificationCategory,
@@ -51,6 +50,20 @@ import {
   RotateCcw,
   Save,
 } from 'lucide-react';
+
+// Geliştirici (klasik) ekranları: normal oyuncu görmez, yalnızca açılınca ayrı dosyadan yüklenir
+const MarketTerminalView = lazy(() =>
+  import('./components/MarketTerminalView').then((m) => ({ default: m.MarketTerminalView }))
+);
+const CompanyIpoView = lazy(() =>
+  import('./components/CompanyIpoView').then((m) => ({ default: m.CompanyIpoView }))
+);
+const TakeoverHoldingView = lazy(() =>
+  import('./components/TakeoverHoldingView').then((m) => ({ default: m.TakeoverHoldingView }))
+);
+const MathAndSimulationLabView = lazy(() =>
+  import('./components/MathAndSimulationLabView').then((m) => ({ default: m.MathAndSimulationLabView }))
+);
 
 type ActiveDeveloperTab = 'market' | 'company' | 'takeover' | 'math';
 
@@ -122,6 +135,8 @@ export default function App() {
 
   const lastRealTickMsRef = useRef<number>(Date.now());
   const lastAutosaveRealMsRef = useRef<number>(Date.now());
+  /** Sekme gizlendiği an (ISO); dönüşte çevrimdışı süre buradan ölçülür */
+  const hiddenAtISORef = useRef<string | null>(null);
   const notificationSeqRef = useRef<number>(1);
 
   // Engine olay farklarını (diff) izleyerek UI bildirimlerini otomatik üreten referans
@@ -208,14 +223,8 @@ export default function App() {
       });
     };
 
-    // 1. Yeni gün başlangıcı
+    // 1. Yeni gün: rutin olduğu için zile eklenmez (gün/saat üst çubukta görünür)
     if (st.day > prev.day) {
-      addItem(
-        'NEW_DAY',
-        `Yeni İş Günü (Gün ${st.day})`,
-        `Gün ${st.day} (${st.dateISO}) başladı. Net Varlık: ${eng.formatCurrency(st.netWorth)}`,
-        'info'
-      );
       prev.day = st.day;
     }
 
@@ -257,25 +266,8 @@ export default function App() {
     }
 
     // 3. Piyasa açılış / kapanış geçişleri
+    // Rutin açılış/kapanış zile eklenmez (seans bilgisi üst çubukta görünür)
     if (st.marketSession !== prev.marketSession) {
-      if (st.marketSession === 'MARKET_OPEN') {
-        addItem(
-          'MARKET_OPENED',
-          'Piyasa ve Borsa Seansı Açıldı (10:00)',
-          'Piyasa açıldı; Borsa İstanbul seansı ve bekleyen uygun emirler eşleştiriliyor.',
-          'success'
-        );
-      } else if (
-        prev.marketSession === 'MARKET_OPEN' &&
-        st.marketSession === 'AFTER_HOURS'
-      ) {
-        addItem(
-          'MARKET_CLOSED',
-          'Piyasa ve Borsa Seansı Kapandı (18:00)',
-          'Gün içi piyasa seansı tamamlandı; kapanış sonrası işlemlere geçildi.',
-          'info'
-        );
-      }
       prev.marketSession = st.marketSession;
     }
 
@@ -405,6 +397,10 @@ export default function App() {
       if (st.isPaused || st.timeScale === 0 || deltaRealSeconds <= 0) {
         return;
       }
+      // Yeni kariyerde başlangıç şehri seçilene kadar oyun zamanı akmaz.
+      if (engine.needsStartCitySelection()) {
+        return;
+      }
 
       const { gameMinutesAdvanced, daysClosed } =
         engine.advanceRealSeconds(deltaRealSeconds);
@@ -424,21 +420,73 @@ export default function App() {
       }
     }, 1000);
 
-    const handleVisibilityChange = () => {
+    // Arka plandan dönüş / sayfa açılışı: eşik aşıldıysa çevrimdışı kazanç işlenir ve
+    // "Tekrar hoş geldin" penceresi açılır. Çift tetiklenme ve duraklatılmış oyun
+    // korumaları `engine/OfflineResume.ts` içindedir.
+    const tryResumeOfflineProgress = (awayFromISO: string | null) => {
       const engine = engineRef.current!;
-      if (document.visibilityState === 'hidden') {
+      const summary = resumeOfflineProgress(engine, awayFromISO);
+      lastRealTickMsRef.current = Date.now();
+      if (summary) {
         SimulationStore.saveToStorage(engine);
         lastAutosaveRealMsRef.current = Date.now();
-      } else if (document.visibilityState === 'visible') {
+        syncEngineEventsToNotifications();
+        setTickVersion((v) => v + 1);
+      }
+    };
+
+    const markHidden = () => {
+      const engine = engineRef.current!;
+      const nowISO = new Date().toISOString();
+      SimulationStore.saveToStorage(engine, nowISO);
+      lastAutosaveRealMsRef.current = Date.now();
+      hiddenAtISORef.current = nowISO;
+    };
+
+    const markVisible = () => {
+      const awayFromISO = hiddenAtISORef.current;
+      hiddenAtISORef.current = null;
+      if (awayFromISO) {
+        tryResumeOfflineProgress(awayFromISO);
+      } else {
         lastRealTickMsRef.current = Date.now();
       }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markHidden();
+      } else if (document.visibilityState === 'visible') {
+        markVisible();
+      }
+    };
+
+    const handlePageHide = () => {
+      markHidden();
+    };
+
+    const handlePageShow = (e: PageTransitionEvent) => {
+      // Geri/ileri önbelleğinden (bfcache) dönüş: sayfa yeniden yüklenmez, dönüş burada yakalanır
+      if (e.persisted) markVisible();
     };
 
     const handleBeforeUnload = () => {
       SimulationStore.saveToStorage(engineRef.current!);
     };
 
+    // Sayfa açılışı: kayıttaki son aktif andan bu yana geçen süre
+    if (
+      typeof document === 'undefined' ||
+      document.visibilityState !== 'hidden'
+    ) {
+      tryResumeOfflineProgress(engineRef.current!.getState().lastRealTimestampISO);
+    } else {
+      hiddenAtISORef.current = engineRef.current!.getState().lastRealTimestampISO;
+    }
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
@@ -447,6 +495,8 @@ export default function App() {
       }
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [syncEngineEventsToNotifications]);
@@ -893,6 +943,48 @@ export default function App() {
     [engine, persistAndRefreshUI]
   );
 
+  const handleSetTurkeyMapView = useCallback(
+    (view: { panX: number; panY: number; zoom: number }) => {
+      engine.setTurkeyMapView(view);
+      persistAndRefreshUI();
+    },
+    [engine, persistAndRefreshUI]
+  );
+
+  const handleSelectMapCity = useCallback(
+    (cityId: string | undefined) => {
+      engine.setSelectedMapCity(cityId);
+      persistAndRefreshUI();
+    },
+    [engine, persistAndRefreshUI]
+  );
+
+  const handleOpenShopInCity = useCallback(
+    (cityId: string, shopType: ShopType) => {
+      // Aynı dokunuşun iki kez işlenmesini engelleyen kimlik: aynı sıra numarası ikinci kez dükkân açmaz
+      const requestId = `MAP-${engine.getTradeUniverseState().shopSeq}-${cityId}-${shopType}`;
+      const res = engine.openShop({ shopType, cityId, requestId });
+      setStatusBanner({ type: res.success ? 'success' : 'error', text: res.message });
+      persistAndRefreshUI();
+    },
+    [engine, persistAndRefreshUI]
+  );
+
+  const handleBuildCityDepot = useCallback(
+    (cityId: string) => {
+      const res = engine.buildCityDepot(cityId);
+      setStatusBanner({ type: res.success ? 'success' : 'error', text: res.message });
+      pushNotification({
+        category: 'STAGE_UNLOCKED',
+        title: res.success ? 'Şehir deposu kuruldu' : 'Depo kurulamadı',
+        message: res.message,
+        severity: res.success ? 'success' : 'error',
+      });
+      persistAndRefreshUI();
+    },
+    [engine, persistAndRefreshUI, pushNotification]
+  );
+
   const handleShopManagerResult = useCallback(
     (res: { success: boolean; message: string }) => {
       setStatusBanner({ type: res.success ? 'success' : 'error', text: res.message });
@@ -1268,6 +1360,27 @@ export default function App() {
     refreshUIOnly();
   }, [engine, refreshUIOnly]);
 
+  /** Eski kayıt: oyuncunun seçtiği şehri merkez yapar, dükkânları o şehre taşır (engine/CityMigration.ts). */
+  const handleChooseStartCity = useCallback(
+    (cityId: string) => {
+      const res = engineRef.current!.chooseStartCity(cityId);
+      lastRealTickMsRef.current = Date.now();
+      if (res.applied) setStatusBanner({ type: 'success', text: res.message });
+      persistAndRefreshUI();
+    },
+    [persistAndRefreshUI]
+  );
+
+  const handleSelectHeadquarters = useCallback(
+    (cityId: string) => {
+      const res = engineRef.current!.completeHeadquartersSelection(cityId);
+      lastRealTickMsRef.current = Date.now();
+      setStatusBanner({ type: res.success ? 'success' : 'error', text: res.message });
+      persistAndRefreshUI();
+    },
+    [persistAndRefreshUI]
+  );
+
   const handleStartNewCity = useCallback(() => {
     SaveBackups.take(engineRef.current!, 'before-prestige');
     const res = PrestigeEngine.startNewCity(engineRef.current!.getState(), (seed, cash) => new SimulationEngine(seed, cash));
@@ -1406,6 +1519,7 @@ export default function App() {
   // 1. VARSAYILAN ANA OYUNCU GÖRÜNÜMÜ (PLAYER_GAME - Beyaz Mobil Tycoon Arayüzü)
   if (viewMode === 'PLAYER_GAME') {
     return (
+      <>
       <TycoonGameView
         state={state}
         ipoEligibility={engine.checkIPOEligibility()}
@@ -1414,6 +1528,10 @@ export default function App() {
         onResolveDecision={handleResolveDecision}
         onClaimCareerGoal={handleClaimCareerGoal}
         onUpdateOnboarding={handleUpdateOnboarding}
+        onSetTurkeyMapView={handleSetTurkeyMapView}
+        onSelectMapCity={handleSelectMapCity}
+        onOpenShopInCity={handleOpenShopInCity}
+        onBuildCityDepot={handleBuildCityDepot}
         onBuyLifestyleItem={handleBuyLifestyleItem}
         onBuyPrestigePerk={handleBuyPrestigePerk}
         onSellShopStock={handleSellShopStock}
@@ -1482,6 +1600,21 @@ export default function App() {
         formattedTime={formattedTime}
         formatCurrency={(v) => engine.formatCurrency(v)}
       />
+      {engine.needsStartCitySelection() && (
+        <StartCityScreen
+          state={state}
+          formatCurrency={(v) => engine.formatCurrency(v)}
+          reservedCash={engine.getReservedCash()}
+          onConfirm={handleChooseStartCity}
+        />
+      )}
+      {engine.isCitySelectionPending() && (
+        <HeadquartersSelectionModal
+          shopCount={state.tradeState?.shops.length ?? 0}
+          onConfirm={handleSelectHeadquarters}
+        />
+      )}
+      </>
     );
   }
 
@@ -1901,7 +2034,17 @@ export default function App() {
           </span>
         </div>
 
-        {/* Aktif Sekme Görünümü */}
+        {/* Aktif Sekme Görünümü (tembel yüklenir) */}
+        <Suspense
+          fallback={
+            <div
+              data-testid="developer-view-loading"
+              className="py-16 text-center text-sm text-slate-400"
+            >
+              Ekran yükleniyor…
+            </div>
+          }
+        >
         {activeTab === 'market' && (
           <MarketTerminalView
             stocks={state.stocks}
@@ -1967,6 +2110,7 @@ export default function App() {
             formatCurrency={(v) => engine.formatCurrency(v)}
           />
         )}
+        </Suspense>
       </main>
 
       <footer className="border-t border-slate-900 py-4 px-6 text-center text-xs text-slate-500">

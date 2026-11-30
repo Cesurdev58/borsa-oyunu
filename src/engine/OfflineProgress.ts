@@ -2,64 +2,15 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * KADEMELİ ÇEVRİMDIŞI İLERLEME
- *  - Verim: ilk 2 gerçek saat %100, 2–4 sa %75, 4–8 sa %50, 8–12 sa %25; 12 saatten fazlası sayılmaz
- *    (`OFFLINE_TIERS`). Oyun günü sayısı "verimli dakika"dan hesaplanır.
+ * ÇEVRİMDIŞI İFLAS KORUMASI (süre sınırı `TempoRules.maxOfflineGameDays` / `OFFLINE_MAX_REAL_MINUTES`'tadır)
  *  - Satışlar zaten stoğa bağlıdır (stok bitince satış olmaz; kişisel dükkânda otomatik mal ikmali yoktur);
  *    maaş, kira ve kredi taksiti normal işler.
  *  - İflas koruması: oyuncu yokken kimse iflas ettirilmez. Her oyun gününden ÖNCE `offlineDanger` bakılır;
  *    risk varsa faaliyetler orada durur (`state.offlinePause`), oyun duraklatılır ve oyuncu dönünce karar verir.
  * Yalnızca modelleri ve denge sabitlerini içe aktarır (döngü oluşmaz).
  */
-import { OFFLINE_SAFETY_RUNWAY_DAYS, OFFLINE_TIERS } from '../data/gameBalance';
+import { OFFLINE_SAFETY_RUNWAY_DAYS } from '../data/gameBalance';
 import type { SimulationState } from '../models/simulation';
-
-export interface OfflineTierSlice {
-  fromHours: number;
-  toHours: number;
-  /** Bu dilimde çevrimdışı geçen gerçek dakika */
-  realMinutes: number;
-  efficiency: number;
-}
-
-export interface OfflineCredit {
-  /** Oyuna sayılan "verimli" gerçek dakika */
-  effectiveMinutes: number;
-  /** Çevrimdışı geçen toplam gerçek dakika (en çok 12 sa'ya kadar sayılır) */
-  countedRealMinutes: number;
-  slices: OfflineTierSlice[];
-  /** 12 saati aştı mı */
-  overLimit: boolean;
-  /** Ortalama verim, 0–1 */
-  averageEfficiency: number;
-}
-
-export const OFFLINE_MAX_COUNTED_HOURS = OFFLINE_TIERS[OFFLINE_TIERS.length - 1][0];
-
-/** Gerçek çevrimdışı süreyi (saniye) kademeli verimle "verimli dakika"ya çevirir. */
-export function offlineCredit(realSeconds: number): OfflineCredit {
-  const empty: OfflineCredit = { effectiveMinutes: 0, countedRealMinutes: 0, slices: [], overLimit: false, averageEfficiency: 0 };
-  if (!Number.isFinite(realSeconds) || realSeconds <= 0) return empty;
-  const hours = realSeconds / 3600;
-  const slices: OfflineTierSlice[] = [];
-  let from = 0;
-  let effective = 0;
-  for (const [to, eff] of OFFLINE_TIERS) {
-    if (hours <= from) break;
-    const spent = Math.min(hours, to) - from;
-    slices.push({ fromHours: from, toHours: from + spent, realMinutes: spent * 60, efficiency: eff });
-    effective += spent * 60 * eff;
-    from = to;
-  }
-  const counted = Math.min(hours, OFFLINE_MAX_COUNTED_HOURS) * 60;
-  return {
-    effectiveMinutes: effective,
-    countedRealMinutes: counted,
-    slices,
-    overLimit: hours > OFFLINE_MAX_COUNTED_HOURS,
-    averageEfficiency: counted > 0 ? effective / counted : 0,
-  };
-}
 
 export type OfflineDangerKind = 'CASH' | 'LOAN' | 'SHOP' | 'COMPANY';
 

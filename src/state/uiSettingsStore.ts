@@ -18,72 +18,26 @@ export interface AudioSettingsState {
   isMuted: boolean;
 }
 
+/** Görünüm teması: Sıcak Tycoon (varsayılan) ya da Gece Patronu */
+export type UIThemeSetting = 'warm' | 'night';
+
 export type CityZoomPresetSetting = 'CLOSER' | 'NORMAL' | 'OVERVIEW';
 
 export interface UISettingsState {
-  graphicsQuality: GraphicsQualityLevel;
+  /** Eski kayıtlarla uyum için duruyor; arayüzde gösterilmez. */
+  graphicsQuality?: GraphicsQualityLevel;
   audio: AudioSettingsState;
   hasOpenedBorsaBuilding: boolean;
   /** Gün dönünce (00:00) "Gün raporu" kapsülü çıksın mı? */
   showDayReport?: boolean;
+  /** Bina paneli açılınca oyun saati duraksın mı? (varsayılan kapalı) */
+  autoPauseOnSheetOpen?: boolean;
+  /** Görünüm teması (eski kayıtta yok = 'warm') */
+  theme?: UIThemeSetting;
   lastCameraPanX?: number;
   lastCameraPanY?: number;
   lastZoomPreset?: CityZoomPresetSetting;
 }
-
-export interface GraphicsQualityProfile {
-  level: GraphicsQualityLevel;
-  labelTR: string;
-  descriptionTR: string;
-  maxVehicles: number;
-  maxCityTrafficVehicles: number;
-  maxPedestrians: number;
-  reducedShadows: boolean;
-  reducedAtmosphereTransitions: boolean;
-  particlesEnabled: boolean;
-}
-
-export const GRAPHICS_QUALITY_PROFILES: Record<
-  GraphicsQualityLevel,
-  GraphicsQualityProfile
-> = {
-  LOW: {
-    level: 'LOW',
-    labelTR: 'Düşük',
-    descriptionTR:
-      'Yaya animasyonları kapalı · En fazla 1 ana / 6 şehir aracı · Azaltılmış gölge · Parçacık efekti kapalı',
-    maxVehicles: 1,
-    maxCityTrafficVehicles: 6,
-    maxPedestrians: 0,
-    reducedShadows: true,
-    reducedAtmosphereTransitions: true,
-    particlesEnabled: false,
-  },
-  MEDIUM: {
-    level: 'MEDIUM',
-    labelTR: 'Orta',
-    descriptionTR:
-      'En fazla 2 ana / 12 şehir aracı · 2 yaya · Standart gölgeler · Hafif atmosfer geçişleri (Varsayılan)',
-    maxVehicles: 2,
-    maxCityTrafficVehicles: 12,
-    maxPedestrians: 2,
-    reducedShadows: false,
-    reducedAtmosphereTransitions: false,
-    particlesEnabled: false,
-  },
-  HIGH: {
-    level: 'HIGH',
-    labelTR: 'Yüksek',
-    descriptionTR:
-      'En fazla 3 ana / 18 şehir aracı · 4 yaya · Tam çevre hareketleri · Kontrollü açılış ve kutlama efektleri',
-    maxVehicles: 3,
-    maxCityTrafficVehicles: 18,
-    maxPedestrians: 4,
-    reducedShadows: false,
-    reducedAtmosphereTransitions: false,
-    particlesEnabled: true,
-  },
-};
 
 export class UISettingsStore {
   public static readonly STORAGE_KEY = 'borsa_holding_ui_settings_v1';
@@ -101,6 +55,8 @@ export class UISettingsStore {
       },
       hasOpenedBorsaBuilding: false,
       showDayReport: true,
+      autoPauseOnSheetOpen: false,
+      theme: 'warm',
       lastCameraPanX: 0,
       lastCameraPanY: 0,
       lastZoomPreset: 'NORMAL',
@@ -167,6 +123,8 @@ export class UISettingsStore {
           : false,
       showDayReport:
         typeof candidate.showDayReport === 'boolean' ? candidate.showDayReport : true,
+      autoPauseOnSheetOpen: candidate.autoPauseOnSheetOpen === true,
+      theme: candidate.theme === 'night' ? 'night' : 'warm',
       lastCameraPanX:
         typeof candidate.lastCameraPanX === 'number' &&
         Number.isFinite(candidate.lastCameraPanX)
@@ -223,28 +181,6 @@ export class UISettingsStore {
     return sanitized;
   }
 
-  public static getGraphicsProfile(
-    level: GraphicsQualityLevel
-  ): GraphicsQualityProfile {
-    return (
-      GRAPHICS_QUALITY_PROFILES[level] || GRAPHICS_QUALITY_PROFILES.MEDIUM
-    );
-  }
-
-  public static setGraphicsQuality(
-    quality: GraphicsQualityLevel,
-    customStorage?: Storage
-  ): UISettingsState {
-    const current = UISettingsStore.loadSettings(customStorage);
-    return UISettingsStore.saveSettings(
-      {
-        ...current,
-        graphicsQuality: quality,
-      },
-      customStorage
-    );
-  }
-
   public static updateCameraState(
     camera: {
       panX: number;
@@ -296,10 +232,3 @@ export class UISettingsStore {
     );
   }
 }
-
-export function getGraphicsQualityProfile(
-  level: GraphicsQualityLevel
-): GraphicsQualityProfile {
-  return UISettingsStore.getGraphicsProfile(level);
-}
-

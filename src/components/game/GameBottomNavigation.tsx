@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Briefcase, Building2, CandlestickChart, Lock, Newspaper, Store } from 'lucide-react';
+import { Briefcase, Landmark, Map as MapIcon, CandlestickChart, Lock, Store } from 'lucide-react';
 import type { NavTabId, NavTabStatus, ShopTabIndicators } from '../../engine/OnboardingRules';
 import { GameBottomTab } from './gameTypes';
 
@@ -17,7 +17,7 @@ interface GameBottomNavigationProps {
   /** Dükkân sekmesi rozeti verisi (hisse pozisyon sayısı DEĞİL) */
   shopIndicators: ShopTabIndicators;
   hasPlayerCompany: boolean;
-  /** "Nasıl oynanır?" rehberini açar (sekme değil, pencere) */
+  /** Eski çağrılarla uyum için duruyor: Rehber artık üst çubukta (`top-guide-btn`). */
   onOpenGuide?: () => void;
 }
 
@@ -30,7 +30,6 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
       tabStatuses,
       shopIndicators,
       hasPlayerCompany,
-      onOpenGuide,
     }) => {
       const tabs: Array<{
         id: GameBottomTab;
@@ -39,7 +38,7 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
         badge?: number;
         dot?: boolean;
       }> = [
-        { id: 'city', label: 'Şehir', Icon: Building2 },
+        { id: 'city', label: 'Harita', Icon: MapIcon },
         {
           id: 'market',
           label: 'Borsa',
@@ -54,10 +53,11 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
           dot: shopIndicators.ownedShopCount > 0 && shopIndicators.hasCollectable,
         },
         { id: 'company', label: 'Şirket', Icon: Briefcase, dot: hasPlayerCompany },
-        { id: 'news', label: 'Haberler', Icon: Newspaper },
+        { id: 'bank', label: 'Banka', Icon: Landmark },
       ];
+      // Ferah 5'li alt menü: Haberler ve Rehber üst çubuktadır.
       const visibleTabs = tabs.filter((t) => tabStatuses[t.id].mode !== 'hidden');
-      const colCount = visibleTabs.length + (onOpenGuide ? 1 : 0);
+      const colCount = Math.max(1, visibleTabs.length);
 
       // Kilitli sekmeye dokununca kısa açıklama (boş panel açılmaz)
       const [lockedHint, setLockedHint] = useState<string | null>(null);
@@ -71,7 +71,7 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
         <nav
           aria-label="Oyun Alt Navigasyon Çubuğu"
           data-testid="game-bottom-nav"
-          className="sticky bottom-0 z-30 px-2 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
+          className="sticky bottom-0 z-30 px-0.5 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
           style={{
             background: 'linear-gradient(180deg, var(--g-navy-800), var(--g-navy-900))',
             boxShadow: '0 -8px 24px -12px rgba(18,28,68,.55)',
@@ -87,7 +87,7 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
             </div>
           )}
           <div
-            className="max-w-5xl mx-auto grid gap-0.5"
+            className="max-w-5xl mx-auto grid gap-0"
             style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
           >
             {visibleTabs.map((tab) => {
@@ -105,12 +105,12 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
                   aria-current={isActive ? 'page' : undefined}
                   aria-disabled={locked || undefined}
                   aria-label={locked ? `${tab.label} (kilitli)` : tab.label}
-                  className={`relative min-h-[58px] min-w-[44px] py-1 flex flex-col items-center justify-center ${
+                  className={`relative min-h-[60px] min-w-[56px] py-1.5 flex flex-col items-center justify-center ${
                     locked ? 'opacity-50' : ''
                   }`}
                 >
                   <span
-                    className={`w-11 h-9 rounded-xl flex items-center justify-center transition-all duration-200 ${
+                    className={`w-14 h-9 rounded-full flex items-center justify-center transition-all duration-200 ${
                       isActive ? '-translate-y-0.5' : ''
                     }`}
                     style={
@@ -151,21 +151,6 @@ export const GameBottomNavigation: React.FC<GameBottomNavigationProps> =
                 </button>
               );
             })}
-            {onOpenGuide && (
-              <button
-                type="button"
-                data-testid="bottom-nav-guide"
-                onClick={onOpenGuide}
-                className="relative min-h-[58px] min-w-[44px] py-1 flex flex-col items-center justify-center"
-              >
-                <span className="w-11 h-9 rounded-xl flex items-center justify-center" style={{ color: 'rgba(255,255,255,.6)' }}>
-                  <BookOpen className="w-5 h-5" strokeWidth={2.1} />
-                </span>
-                <span className="text-[13px] leading-tight mt-1 truncate max-w-full text-white/60 font-bold">
-                  Rehber
-                </span>
-              </button>
-            )}
           </div>
         </nav>
       );

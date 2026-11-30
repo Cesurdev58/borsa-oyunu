@@ -19,6 +19,8 @@ import { planShopRestock } from '../../../engine/ShopRestockPlanner';
 import { FirstShopGateCard } from '../ui/FirstShopGateCard';
 import type { EsnafAndTradeActionsProps } from '../EsnafAndTradePanel';
 import { SHOP_EMOJI } from '../ui/shopEmoji';
+import { ShopScene } from '../ui/ShopScene';
+import { STOREFRONT_PALETTES } from '../ui/ShopStorefront';
 export { SHOP_EMOJI };
 
 
@@ -88,10 +90,23 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             data-testid={`shop-card-${shop.shopId}`}
             className="g-card overflow-hidden"
           >
-            <div
-              className="g-hero rounded-none rounded-t-[17px] p-3 flex items-center gap-3"
+            <button
+              type="button"
+              aria-label={`${shop.nameTR} dükkânını yönet`}
+              onClick={() => onManage(shop.shopId)}
+              className="block w-full overflow-hidden rounded-t-[17px]"
             >
-              <span className="w-12 h-12 shrink-0 rounded-2xl bg-white/10 border border-white/10 flex items-center justify-center text-[28px]">{SHOP_EMOJI[shop.shopType] ?? '🏪'}</span>
+              <ShopScene
+                shopType={shop.shopType}
+                fillRatio={fillPct / 100}
+                open={openNow.open}
+                goods={(STOREFRONT_PALETTES[shop.shopType] ?? STOREFRONT_PALETTES.BUFE).goods}
+                cropSky
+              />
+            </button>
+            <div
+              className="g-hero rounded-none p-3 flex items-center gap-3"
+            >
               <div className="min-w-0 flex-1">
                 <div className="g-display font-extrabold text-[17px] leading-tight truncate">{shop.nameTR}</div>
                 <div className="text-[13px] font-semibold text-white/65 flex items-center gap-1.5 flex-wrap">

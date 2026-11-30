@@ -105,6 +105,8 @@ export function getCityExpansionQuote(
   let prestigeDiscount = 0;
   let milestoneDiscount = 0;
   let discountKind: CityExpansionQuote['discountKind'] = 'NONE';
+  let milestoneDiscountSource: CityExpansionQuote['milestoneDiscountSource'];
+  const goalDiscountPct = state.milestones?.shopOpenDiscountPct ?? 0;
   if (!isCompany) {
     const stars = state.prestige?.stars ?? 0;
     if (isFirstShop && stars > 0) {
@@ -113,6 +115,12 @@ export function getCityExpansionQuote(
     } else if (!isFirstShop && milestoneDiscountsAvailable(state) > 0) {
       milestoneDiscount = r2(costBeforeDiscount * MILESTONE_OPENING_DISCOUNT);
       discountKind = 'MILESTONE';
+      milestoneDiscountSource = 'NET_WORTH';
+    } else if (!isFirstShop && goalDiscountPct > 0) {
+      // Kariyer hedefi ödülü (Milestones: "İkinci dükkân hazırlığı"); net değer indirimiyle birleşmez
+      milestoneDiscount = r2((costBeforeDiscount * Math.min(100, goalDiscountPct)) / 100);
+      discountKind = 'MILESTONE';
+      milestoneDiscountSource = 'GOAL';
     }
   }
 
@@ -195,6 +203,7 @@ export function getCityExpansionQuote(
     initialLogisticsCost,
     prestigeDiscount,
     milestoneDiscount,
+    milestoneDiscountSource,
     totalUpfrontCost,
     recommendedReserve,
     estimatedDeliveryDays,

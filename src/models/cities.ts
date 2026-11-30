@@ -123,6 +123,8 @@ export interface CityExpansionQuote {
   /** TL cinsinden uygulanan indirimler (en fazla biri sıfırdan büyük) */
   prestigeDiscount: number;
   milestoneDiscount: number;
+  /** Kilometre taşı indirimi nereden geldi: net değer eşiği ya da kariyer hedefi ödülü */
+  milestoneDiscountSource?: 'NET_WORTH' | 'GOAL';
   /** Peşin çıkacak toplam = kurulum + depozito + ruhsat + hat kurulumu − indirim + dükkân kasasına konan işletme parası */
   totalUpfrontCost: number;
   /** Önerilen güvenlik rezervi: şehirdeki günlük sabit giderin 7 günü */

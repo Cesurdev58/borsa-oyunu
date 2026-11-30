@@ -6,6 +6,7 @@
  * (TradeAndShopEngine dosyasından ayrıldı; dış dünya hâlâ TradeAndShopEngine.* üzerinden erişebilir.)
  */
 
+import { consumeShopOpenDiscount } from './Milestones';
 import { firstShopGateStatus } from './FirstShopGate';
 import { startsWithOwnerWorking } from './ShopOnboarding';
 import { isCitySelectionPending, resolveNewShopCityId } from './CityMigration';
@@ -204,8 +205,13 @@ export class ShopOperations {
         reservedOrderCash: params.reservedOrderCash,
       });
       if (quote.discountKind === 'MILESTONE') {
-        syncMilestoneDiscounts(state);
-        state.cityExpansion!.milestonesUsed += 1;
+        if (quote.milestoneDiscountSource === 'GOAL') {
+          // Kariyer hedefi ödülü ("sonraki dükkânda %x indirim") bir kez kullanılır
+          consumeShopOpenDiscount(state, 0);
+        } else {
+          syncMilestoneDiscounts(state);
+          state.cityExpansion!.milestonesUsed += 1;
+        }
       }
     }
 

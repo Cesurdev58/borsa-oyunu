@@ -1,11 +1,12 @@
 /**
- * Dükkân vitrini: türüne göre renkli tente, raflar gerçek stok oranına göre dolar (boşsa boş görünür).
- * Saf SVG (ağ isteği yok). Üstünde Açık/Kapalı rozeti, dokunulabilir yıldız rozeti ve bugünkü canlı kâr hapı durur.
+ * Dükkân vitrini: türüne özel dükkân sahnesi (`ShopScene`), ürünler gerçek stok oranına göre görünür.
+ * Adı sahnenin üstünde yazar. Üstünde Açık/Kapalı rozeti, dokunulabilir yıldız rozeti ve bugünkü canlı kâr hapı durur.
  */
 import React from 'react';
 import { Star } from 'lucide-react';
 import type { ShopType } from '../../../models/trade';
 import { getShopStarTier } from '../../../engine/ShopRatingEngine';
+import { ShopScene } from './ShopScene';
 
 interface StorefrontPalette {
   awningA: string;
@@ -42,9 +43,6 @@ export interface ShopStorefrontProps {
   onOpenRating?: () => void;
 }
 
-const SLOTS_PER_SHELF = 8;
-const SHELVES = 3;
-
 export const ShopStorefront: React.FC<ShopStorefrontProps> = ({
   shopType,
   name,
@@ -60,75 +58,24 @@ export const ShopStorefront: React.FC<ShopStorefrontProps> = ({
 }) => {
   const p = STOREFRONT_PALETTES[shopType] ?? STOREFRONT_PALETTES.BUFE;
   const ratio = Math.max(0, Math.min(1, Number.isFinite(fillRatio) ? fillRatio : 0));
-  const filled = Math.round(ratio * SLOTS_PER_SHELF * SHELVES);
   const tier = getShopStarTier(stars);
-  const stripes = 9;
-  const stripeW = 360 / stripes;
-  const isCar = shopType === 'OTOMOBIL_GALERISI';
 
   return (
-    <div className="relative overflow-hidden rounded-3xl" data-testid="shop-storefront" data-fill={ratio.toFixed(2)}>
-      <svg viewBox="0 0 360 170" className="block w-full h-auto" role="img" aria-label={`${name} vitrini, raflar %${Math.round(ratio * 100)} dolu`}>
-        <defs>
-          <linearGradient id={`sky-${shopType}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="var(--g-navy-800)" />
-            <stop offset="1" stopColor="var(--g-navy-900)" />
-          </linearGradient>
-        </defs>
-        <rect width="360" height="170" fill={`url(#sky-${shopType})`} />
-        {/* duvar */}
-        <rect x="18" y="38" width="324" height="124" rx="10" fill={p.wall} />
-        {/* tente */}
-        {Array.from({ length: stripes }).map((_, i) => (
-          <path
-            key={i}
-            d={`M${i * stripeW} 14 h${stripeW} v26 q${-stripeW / 2} 14 ${-stripeW} 0 z`}
-            fill={i % 2 === 0 ? p.awningA : p.awningB}
-          />
-        ))}
-        <rect x="0" y="10" width="360" height="6" fill={p.frame} />
-        {/* vitrin camı */}
-        <rect x="34" y="58" width="220" height="96" rx="8" fill="#e0f2fe" stroke={p.frame} strokeWidth="4" />
-        {Array.from({ length: SHELVES }).map((_, s) => {
-          const y = 84 + s * 26;
-          return (
-            <g key={s}>
-              <rect x="40" y={y} width="208" height="4" rx="2" fill={p.frame} opacity="0.7" />
-              {Array.from({ length: SLOTS_PER_SHELF }).map((__, k) => {
-                const idx = s * SLOTS_PER_SHELF + k;
-                if (idx >= filled) return null;
-                const color = p.goods[(idx + s) % p.goods.length];
-                const x = 46 + k * 25.5;
-                return isCar ? (
-                  <g key={k}>
-                    <rect x={x} y={y - 12} width="20" height="9" rx="4" fill={color} />
-                    <circle cx={x + 5} cy={y - 2} r="2.6" fill="#111827" />
-                    <circle cx={x + 15} cy={y - 2} r="2.6" fill="#111827" />
-                  </g>
-                ) : (
-                  <rect key={k} x={x} y={y - 16} width="16" height="16" rx="3" fill={color} />
-                );
-              })}
-            </g>
-          );
-        })}
-        {/* kapı */}
-        <rect x="270" y="70" width="56" height="88" rx="6" fill={p.frame} />
-        <rect x="277" y="78" width="42" height="44" rx="4" fill="#bae6fd" opacity="0.85" />
-        <circle cx="314" cy="128" r="3" fill="#fbbf24" />
-        {/* tabela */}
-        <rect x="96" y="40" width="168" height="16" rx="5" fill={p.frame} />
-      </svg>
-
-      {/* Tabela yazısı */}
-      <div className="pointer-events-none absolute left-1/2 top-[23.5%] -translate-x-1/2 w-[44%] text-center text-[11px] sm:text-[13px] font-extrabold text-white truncate leading-none">
-        {name}
-      </div>
+    <div data-testid="shop-storefront" data-fill={ratio.toFixed(2)}>
+      <div className="px-1 pb-2 g-display font-extrabold text-[17px] leading-tight text-[var(--g-ink)] truncate">{name}</div>
+      <div className="relative overflow-hidden rounded-3xl">
+      <ShopScene
+        shopType={shopType}
+        fillRatio={ratio}
+        open={open}
+        goods={p.goods}
+        label={`${name} (${typeLabel ?? shopType}), raflar %${Math.round(ratio * 100)} dolu`}
+      />
 
       {/* Sol üst: Açık / Kapalı */}
       <span
         data-testid="active-shop-hours"
-        className={`absolute left-2.5 top-2.5 g-pill shadow ${open ? 'bg-[var(--g-green)] text-white' : 'bg-black/55 text-white/85'}`}
+        className={`absolute left-2.5 top-2.5 max-w-[62%] truncate g-pill shadow ${open ? 'bg-[var(--g-green)] text-white' : 'bg-black/55 text-white/85'}`}
       >
         <span className={`w-2 h-2 rounded-full ${open ? 'bg-[var(--g-surface)]' : 'bg-white/50'}`} />
         {openLabel}
@@ -144,7 +91,7 @@ export const ShopStorefront: React.FC<ShopStorefrontProps> = ({
       >
         <Star className="w-4 h-4 fill-current" />
         <span className="tabular-nums">{stars.toFixed(1)}</span>
-        <span className="hidden min-[380px]:inline">· {tier.labelTR}</span>
+        <span className="sr-only">· {tier.labelTR}</span>
       </button>
 
       {/* Alt: seviye + canlı kâr */}
@@ -166,6 +113,7 @@ export const ShopStorefront: React.FC<ShopStorefrontProps> = ({
             <span className="font-bold text-[12px] opacity-85">bugün</span>
           </span>
         )}
+      </div>
       </div>
     </div>
   );

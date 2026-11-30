@@ -9,6 +9,7 @@ import { SimulationEngine } from '../../engine/SimulationEngine';
 import { EsnafAndTradePanel } from '../../components/game/EsnafAndTradePanel';
 import { ShopReviewsSheet } from '../../components/game/ShopReviewsSheet';
 import { ShopStorefront, STOREFRONT_PALETTES } from '../../components/game/ui/ShopStorefront';
+import { SCENE_SLOTS } from '../../components/game/ui/ShopScene';
 import { SHOP_TEMPLATES } from '../../data/tradeCatalog';
 import { restockShops } from '../balance/restockBot';
 import type { ShopType } from '../../models/trade';
@@ -67,9 +68,21 @@ test('Vitrin: 8 türün her birinin kendi tente rengi var; raf doluluğu stok or
     );
   const empty = draw(0);
   const full = draw(1);
-  const count = (h: string) => (h.match(/<rect x="[\d.]+" y="[\d.-]+" width="16" height="16"/g) ?? []).length;
+  const count = (h: string) => (h.match(/data-good=""/g) ?? []).length;
   assert.equal(count(empty), 0, 'boş rafta ürün çizilmez');
-  assert.ok(count(full) >= 20, 'dolu rafta ürünler görünür');
+  assert.equal(count(full), SCENE_SLOTS.MANAV, 'dolu rafta bütün ürün yerleri dolu');
+  const half = count(draw(0.5));
+  assert.ok(half > 0 && half < SCENE_SLOTS.MANAV, 'yarı dolu raf yarı görünür');
+  // Her tür kendi sahnesiyle çizilir ve dolunca bütün yerleri görünür
+  for (const t of types) {
+    const html = renderToStaticMarkup(
+      React.createElement(ShopStorefront, {
+        shopType: t, name: 'X', level: 1, fillRatio: 1, open: false, openLabel: 'Kapalı', stars: 3, formatCurrency: fmt,
+      })
+    );
+    assert.match(html, new RegExp(`data-scene="${t}"`));
+    assert.equal(count(html), SCENE_SLOTS[t], `${t} dolu sahne`);
+  }
   assert.match(full, /data-testid="shop-star-badge"/);
   assert.match(full, /4\.6/);
   assert.match(full, /Semtin Gözdesi/);

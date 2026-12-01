@@ -504,7 +504,15 @@ export const TycoonGameView: React.FC<TycoonGameViewProps> = ({
     [state]
   );
 
+  // Yeni dükkân haritadan açılır: Dükkân panelindeki "Haritada şehir seç" düğmesi buraya gelir
+  const handleGoToMapForNewShop = () => {
+    setSelectedBuildingId(null);
+    onSelectMapCity?.(undefined);
+    handleSelectTab('city');
+  };
+
   const sharedActions: BuildingDetailActions = {
+    onGoToMap: handleGoToMapForNewShop,
     selectedTicker,
     onSelectTicker,
     onPlaceOrder,

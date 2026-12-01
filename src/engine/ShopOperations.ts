@@ -36,6 +36,14 @@ import {
   TradeUniverse,
 } from './TradeUniverse';
 import { CompanyWallet } from './CompanyWallet';
+import { SHOP_PRICE_MAX_MULTIPLIER, SHOP_PRICE_MIN_MULTIPLIER } from '../data/gameBalance';
+
+/** Dükkânda bir ürünün adil fiyatı: piyasa fiyatı × (1 + dükkân türünün brüt marjı). Bilinmiyorsa 0. */
+export function fairShopSellingPrice(shopType: ShopType, resourceId: string): number {
+  const def = RESOURCE_CATALOG[resourceId];
+  const tpl = SHOP_TEMPLATES[shopType];
+  return def && tpl ? def.baseMarketPrice * (1 + tpl.defaultGrossMarginPct / 100) : 0;
+}
 
 export class ShopOperations {
   /**
@@ -561,7 +569,12 @@ export class ShopOperations {
       Number.isFinite(params.newSellingPrice) &&
       params.newSellingPrice > 0
     ) {
-      const cleanPrice = Number(params.newSellingPrice.toFixed(2));
+      // Adil fiyatın 0,5–2 katıyla sınırlı (arayüzdeki çubuk 0,8–1,6); eskiden 1 trilyon TL bile kabul ediliyordu
+      const fair = fairShopSellingPrice(shop.shopType, params.resourceIdForPrice);
+      const clamped = fair
+        ? Math.min(fair * SHOP_PRICE_MAX_MULTIPLIER, Math.max(fair * SHOP_PRICE_MIN_MULTIPLIER, params.newSellingPrice))
+        : params.newSellingPrice;
+      const cleanPrice = Number(clamped.toFixed(2));
       shop.sellingPrices[params.resourceIdForPrice] = cleanPrice;
       const resName =
         RESOURCE_CATALOG[params.resourceIdForPrice]?.nameTR ||

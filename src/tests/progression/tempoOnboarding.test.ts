@@ -229,6 +229,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { EsnafAndTradePanel } from '../../components/game/EsnafAndTradePanel';
 import { FirstShopGateCard } from '../../components/game/ui/FirstShopGateCard';
+import { CityInfoSheet } from '../../components/game/turkeyMap/CityInfoSheet';
+import { CITY_DEFINITIONS } from '../../data/cityDefinitions';
 
 const noop = () => {};
 function renderPanel(eng: SimulationEngine, extra: Record<string, unknown>): string {
@@ -256,16 +258,26 @@ function renderPanel(eng: SimulationEngine, extra: Record<string, unknown>): str
   );
 }
 
-test('Arayüz: dükkân açılış ekranı önerilen sermayeyi, elde kalan parayı ve kaç gün yeteceğini gösterir', () => {
+test('Arayüz: açılış bilgisi (kaç gün dayanır, ilk dükkânda sen çalışırsın) haritadaki şehir kartındadır', () => {
   const eng = new SimulationEngine(20261104, 100_000);
   passGate(eng);
-  const html = renderPanel(eng, {});
-  assert.ok(html.includes('data-testid="shop-opening-advice"'));
-  assert.ok(html.includes('Önerilen işletme sermayesi'));
-  assert.ok(html.includes('₺15.000'));
-  assert.ok(html.includes('data-testid="shop-opening-runway"'));
-  assert.ok(html.includes('data-testid="shop-opening-owner-note"'), 'ilk BUFE için "sen çalışırsın" notu');
-  assert.ok(!html.includes('data-testid="shop-opening-low-cash-warning"'), 'uyarı ancak ilk basıştan sonra çıkar');
+  const cityId = eng.getState().playerStartCityId ?? 'ankara';
+  const html = renderToStaticMarkup(
+    React.createElement(CityInfoSheet, {
+      city: CITY_DEFINITIONS[cityId],
+      state: eng.getState(),
+      formatCurrency: (v: number) => `₺${Math.round(v).toLocaleString('tr-TR')}`,
+      onClose: () => {},
+      onGoToCity: () => {},
+      onOpenShop: () => {},
+    })
+  );
+  assert.ok(html.includes('data-testid="city-info-runway"'));
+  assert.ok(html.includes('data-testid="city-info-owner-note"'), 'ilk BUFE için "sen çalışırsın" notu');
+  // Dükkân panelinde artık açılış formu yok
+  const panel = renderPanel(eng, {});
+  assert.ok(!panel.includes('data-testid="shop-opening-advice"'));
+  assert.ok(!panel.includes('data-testid="confirm-open-shop-btn"'));
 });
 
 test('Arayüz: çalışanlar ekranında "İlk çalışanını işe al" kartı yalnızca sahip çalışırken görünür', () => {

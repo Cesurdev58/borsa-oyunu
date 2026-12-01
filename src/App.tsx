@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { OFFLINE_RESUME_MIN_REAL_SECONDS } from './data/gameBalance';
 import * as PrestigeEngine from './engine/PrestigeEngine';
 import React, { useState, useRef, useCallback, useEffect, Suspense, lazy, useMemo } from 'react';
 import {
@@ -72,6 +73,9 @@ let activeRealtimeIntervalToken: number | null = null;
 
 // Ortak motor ne zaman değişse kritik işlem kancası yedeğe bağlanır (şirketleşme, halka arz, devralma…)
 SimulationStore.onEngineAdopted = (eng) => SaveBackups.attach(eng);
+
+/** Tikler arası bu kadar saniyeden uzunsa (cihaz uykusu vb.) süre çevrimdışı ilerleme olarak işlenir. */
+const LONG_TICK_GAP_SECONDS = OFFLINE_RESUME_MIN_REAL_SECONDS;
 
 export default function App() {
   // Tekil (Singleton) SimulationEngine örneği: Görünüm geçişlerinde veya yeniden render'da asla ikinci örnek oluşturmaz
@@ -393,6 +397,13 @@ export default function App() {
         (nowMs - lastRealTickMsRef.current) / 1000
       );
       lastRealTickMsRef.current = nowMs;
+
+      // Sekme görünürken cihaz uyuyup saatler sonra uyanırsa (görünürlük olayı gelmez) aradaki süre
+      // tek tikte tam hızla işlenmesin: çevrimdışı ilerleme kuralları (kademeler, tehlike durağı) uygulanır.
+      if (deltaRealSeconds > LONG_TICK_GAP_SECONDS) {
+        tryResumeOfflineProgress(new Date(nowMs - deltaRealSeconds * 1000).toISOString());
+        return;
+      }
 
       if (st.isPaused || st.timeScale === 0 || deltaRealSeconds <= 0) {
         return;

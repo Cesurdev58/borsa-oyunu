@@ -30,7 +30,7 @@ import {
 import {
   CompanyInvestmentProjects,
 } from './CompanyInvestmentProjects';
-import { DEBT_INTEREST_DAYS_PER_YEAR } from '../data/gameBalance';
+import { DEBT_INTEREST_DAYS_PER_YEAR, maxCompanySalePrice } from '../data/gameBalance';
 import { COMPANY_CITY_COST_SHARE } from '../data/cityBalance';
 import { readMarketContext, saturatedPlayerDemand } from './SectorMarket';
 import { progressiveCorporateTax } from './TaxRules';
@@ -206,7 +206,10 @@ export class CompanyDailyStep {
         (1 + (ops.technologyMultiplier - 1) * 0.08)
       ).toFixed(2)
     );
-    const salePrice = ops.salePrice > 0 ? ops.salePrice : defaultPrice;
+    // Fiyat tavanı burada da uygulanır: eski kayıtta kalmış uçuk fiyat (ör. 99999…) satış getirmesin.
+    const rawSalePrice =
+      Number.isFinite(ops.salePrice) && ops.salePrice > 0 ? ops.salePrice : defaultPrice;
+    const salePrice = Math.min(maxCompanySalePrice(sectorCfg.unitPrice), rawSalePrice);
     ops.salePrice = salePrice;
 
     const priceRatio = salePrice / Math.max(1, ops.competitorAveragePrice);

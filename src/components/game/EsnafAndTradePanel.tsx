@@ -11,8 +11,8 @@
 import { insuranceDailyPremium, trainedStaffCount } from '../../engine/CityServices';
 import { shopHoursLabel, shopOpenStatus } from '../../data/shopHours';
 import { getManagerQuote } from '../../engine/ShopManager';
-import { getFirstEmployeeQuote, getOpeningAdvice } from '../../engine/ShopOnboarding';
-import { FIRST_EMPLOYEE_HIRE_FEE_BUFE, OWNER_STAFF_CAPACITY, SHOP_CASH_KEEP, SHOP_COLLECT_MIN } from '../../data/gameBalance';
+import { getFirstEmployeeQuote } from '../../engine/ShopOnboarding';
+import { OWNER_STAFF_CAPACITY, SHOP_CASH_KEEP, SHOP_COLLECT_MIN } from '../../data/gameBalance';
 import { MANAGER_MIN_SHOP_LEVEL, MANAGER_PROFIT_SHARE } from '../../data/gameBalance';
 import { NumberInput } from './ui/NumberInput';
 import { ShopStorefront } from './ui/ShopStorefront';
@@ -49,7 +49,6 @@ import {
 import { SectorId } from '../../models/market';
 import { SimulationState } from '../../models/simulation';
 import { HelpTip } from './ui/HelpTip';
-import { SHOP_EMOJI } from './ui/shopEmoji';
 import { planShopRestock } from '../../engine/ShopRestockPlanner';
 import { liveShopToday } from '../../engine/ShopSales';
 import { FirstShopGateCard } from './ui/FirstShopGateCard';
@@ -73,6 +72,8 @@ export interface EsnafAndTradeActionsProps {
   onHireShopManager?: (shopId: string) => void;
   /** İlk dükkânda (BUFE) kendin çalışırken ilk çalışanı ücretle işe al (engine/ShopOnboarding.ts) */
   onHireFirstEmployee?: (shopId: string) => void;
+  /** Yeni dükkân haritadan açılır: Harita sekmesine geçer. */
+  onGoToMap?: () => void;
   /** Dükkâna küçük yükseltme al (engine/ShopUpgrades.ts) */
   onBuyShopUpgrade?: (shopId: string, upgradeId: string) => void;
   onFireShopManager?: (shopId: string) => void;
@@ -168,7 +169,6 @@ const CAREER_STAGE_LABELS: Record<string, string> = {
 
 const ALL_RESOURCES = Object.values(RESOURCE_CATALOG);
 const ALL_RECIPES = Object.values(RECIPE_CATALOG);
-const ALL_SHOP_TEMPLATES = Object.values(SHOP_TEMPLATES);
 const ALL_VEHICLES = Object.entries(VEHICLE_CATALOG) as Array<
   [
     LogisticsVehicleType,
@@ -205,6 +205,7 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
   onUpgradeShopLevel,
   onHireShopManager,
   onHireFirstEmployee,
+  onGoToMap,
   onBuyShopUpgrade,
   onFireShopManager,
   onSetShopManagerSweep,
@@ -246,14 +247,10 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
   const [reviewsOpen, setReviewsOpen] = useState(false);
   // Fiyat kaydırıcısı: sürüklerken taslak, bırakınca kaydedilir
   const [priceDrafts, setPriceDrafts] = useState<Record<string, number>>({});
+  /** Fiyat çubuğu açık olan "dükkân|ürün" (aynı anda yalnız biri); null = hepsi kapalı. */
+  const [priceEditingId, setPriceEditingId] = useState<string | null>(null);
   const [showIncorp, setShowIncorp] = useState(false);
 
-  // Yeni şube açılış formu
-  const [newShopType, setNewShopType] = useState<ShopType>('BUFE');
-  const [newShopCustomName, setNewShopCustomName] = useState<string>('');
-  const [newShopCashFloat, setNewShopCashFloat] = useState<number>(8_000);
-  // Düşük sermayeyle açılışta ikinci onay: ilk basışta uyarı çıkar, aynı seçimle ikinci basışta dükkân açılır
-  const [lowCashArmedKey, setLowCashArmedKey] = useState<string | null>(null);
   // Küçük yükseltme: rezervin altında kalınacaksa ilk dokunuş uyarıyı açar, ikinci dokunuş alır (engel yok)
   const [upgradeArmedKey, setUpgradeArmedKey] = useState<string | null>(null);
 
@@ -308,16 +305,8 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
     [activeShop]
   );
 
-  const selectedShopTemplateForNew = useMemo(
-    () => SHOP_TEMPLATES[newShopType] ?? SHOP_TEMPLATES.BUFE,
-    [newShopType]
-  );
-
   // Kişisel nakitten rezerve edilen kısım (bekleyen emirler) kullanılabilir paradan farkıdır
   const reservedForAdvice = Math.max(0, state.cash - spendableCash);
-  const openingAdvice = getOpeningAdvice(state, newShopType, newShopCashFloat, reservedForAdvice);
-  const openingKey = `${newShopType}|${newShopCashFloat}`;
-  const lowCashArmed = lowCashArmedKey === openingKey;
   const firstEmployeeQuote = (activeShop && activeShop.ownerWorks ? getFirstEmployeeQuote(state, activeShop, reservedForAdvice) : null);
 
   // Her küçük yükseltme için "alırsam elimde ne kalır" hesabı (engel değil, yalnızca uyarı verisi).
@@ -882,39 +871,79 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
                         const price = fairP * mult;
                         const margin = unit > 0 ? Math.round(((price - unit) / Math.max(1, price)) * 100) : null;
                         const fairScore = priceRatioScore(mult);
-                        const commit = () => {
-                          const v = priceDrafts[prodId];
-                          if (v === undefined) return;
-                          onConfigureShop({ shopId: activeShop.shopId, priceMultipliers: { [prodId]: v } });
+                        // Çubuk yalnız "Değiştir"e basınca açılır ve fiyat yalnız "Kaydet"le değişir:
+                        // eskiden sayfayı kaydırırken çubuğa değmek fiyatı fark ettirmeden değiştiriyordu.
+                        const editKey = `${activeShop.shopId}|${prodId}`;
+                        const editing = priceEditingId === editKey;
+                        const closeEditor = () => {
                           setPriceDrafts((d) => {
                             const n = { ...d };
                             delete n[prodId];
                             return n;
                           });
+                          setPriceEditingId(null);
+                        };
+                        const commit = () => {
+                          const v = priceDrafts[prodId];
+                          if (v !== undefined) {
+                            onConfigureShop({ shopId: activeShop.shopId, priceMultipliers: { [prodId]: v } });
+                          }
+                          closeEditor();
                         };
                         return (
                           <div className="space-y-1" data-testid={`shop-price-slider-box-${prodId}`}>
-                            <div className="flex items-center justify-between text-[13px] font-bold">
+                            <div className="flex items-center justify-between gap-2 text-[13px] font-bold">
                               <span className="text-[var(--g-muted)]">Satış fiyatı</span>
-                              <span className="tabular-nums text-[var(--g-ink)]">
-                                {formatCurrency(price)}
-                                {margin !== null && <span className="text-[var(--g-muted)]"> · kâr %{margin}</span>}
+                              <span className="flex items-center gap-2">
+                                <span className="tabular-nums text-[var(--g-ink)]">
+                                  {formatCurrency(price)}
+                                  {margin !== null && <span className="text-[var(--g-muted)]"> · kâr %{margin}</span>}
+                                </span>
+                                {!editing && (
+                                  <button
+                                    type="button"
+                                    data-testid={`shop-price-edit-btn-${prodId}`}
+                                    onClick={() => setPriceEditingId(editKey)}
+                                    className="g-btn g-btn-secondary min-h-[36px] px-3 text-[13px]"
+                                  >
+                                    Değiştir
+                                  </button>
+                                )}
                               </span>
                             </div>
-                            <input
-                              type="range"
-                              min={0.8}
-                              max={1.6}
-                              step={0.01}
-                              value={mult}
-                              data-testid={`shop-price-slider-${prodId}`}
-                              aria-label={`${resDef?.nameTR ?? prodId} satış fiyatı`}
-                              onChange={(e) => setPriceDrafts((d) => ({ ...d, [prodId]: Number(e.target.value) }))}
-                              onPointerUp={commit}
-                              onKeyUp={commit}
-                              onBlur={commit}
-                              className="w-full accent-[var(--g-gold)]"
-                            />
+                            {editing && (
+                              <>
+                                <input
+                                  type="range"
+                                  min={0.8}
+                                  max={1.6}
+                                  step={0.01}
+                                  value={mult}
+                                  data-testid={`shop-price-slider-${prodId}`}
+                                  aria-label={`${resDef?.nameTR ?? prodId} satış fiyatı`}
+                                  onChange={(e) => setPriceDrafts((d) => ({ ...d, [prodId]: Number(e.target.value) }))}
+                                  className="w-full accent-[var(--g-gold)]"
+                                />
+                                <div className="grid grid-cols-2 gap-2">
+                                  <button
+                                    type="button"
+                                    data-testid={`shop-price-cancel-btn-${prodId}`}
+                                    onClick={closeEditor}
+                                    className="g-btn g-btn-secondary min-h-[40px]"
+                                  >
+                                    Vazgeç
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`shop-price-save-btn-${prodId}`}
+                                    onClick={commit}
+                                    className="g-btn g-btn-primary min-h-[40px]"
+                                  >
+                                    Kaydet
+                                  </button>
+                                </div>
+                              </>
+                            )}
                             <div
                               className={`text-[13px] font-bold ${
                                 fairScore >= 85 ? 'text-[var(--g-green-dark)]' : fairScore >= 65 ? 'text-[var(--g-gold-dark)]' : 'text-[var(--g-red)]'
@@ -1355,6 +1384,36 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
                   Daha büyük raf, %45 daha çok müşteri
                 </div>
               </div>
+              {(() => {
+                if (activeShop.level >= 5) return null;
+                const levelCost =
+                  SHOP_TEMPLATES[activeShop.shopType]?.levelUpgradeCosts[activeShop.level - 1] ?? 0;
+                // Motorla aynı kaynak: şubede şirket kasası, kişisel dükkânda dükkân kasası + cep
+                const payable = activeShop.isCompanyBranch
+                  ? state.playerCompany?.financials.cash ?? 0
+                  : activeShop.cashAccountBalance + spendableCash;
+                const short = Math.max(0, levelCost - payable);
+                return (
+                  <div
+                    data-testid="shop-level-upgrade-cost"
+                    className="g-card-soft p-3 space-y-1 text-sm text-[var(--g-ink)]"
+                  >
+                    <div className="flex justify-between font-bold">
+                      <span>Yükseltme maliyeti</span>
+                      <span className="tabular-nums text-amber-800">{formatCurrency(levelCost)}</span>
+                    </div>
+                    <div className="flex justify-between text-[13px] text-[var(--g-muted)]">
+                      <span>{activeShop.isCompanyBranch ? 'Şirket kasası' : 'Ödenebilir (dükkân kasası + cebin)'}</span>
+                      <span className="tabular-nums">{formatCurrency(payable)}</span>
+                    </div>
+                    {short > 0 && (
+                      <div data-testid="shop-level-upgrade-short" className="text-[13px] font-bold text-rose-700">
+                        {formatCurrency(short)} eksik
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 data-testid="shop-upgrade-confirm-btn"
@@ -1364,7 +1423,9 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
               >
                 {activeShop.level >= 5
                   ? 'En üst seviye'
-                  : `Seviye ${activeShop.level + 1}'e yükselt`}
+                  : `Seviye ${activeShop.level + 1}'${activeShop.level + 1 === 2 ? 'ye' : 'e'} yükselt · ${formatCurrency(
+                      SHOP_TEMPLATES[activeShop.shopType]?.levelUpgradeCosts[activeShop.level - 1] ?? 0
+                    )}`}
               </button>
               </>
               )}
@@ -1481,157 +1542,23 @@ export const EsnafAndTradePanel: React.FC<EsnafAndTradePanelProps> = ({
           {activeGroup === 'BUYUME' && (
             <div
               data-testid="shop-open-branch-box"
-              className="g-card p-4 space-y-4"
+              className="g-card p-4 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="g-section-title">
-                  Yeni dükkân
-                </div>
-                <span className="text-sm tabular-nums font-bold text-emerald-700">
-                  {formatCurrency(spendableCash)}
-                </span>
+              <div className="g-section-title">Yeni dükkân</div>
+              <div className="text-sm text-[var(--g-ink)]">
+                Yeni dükkânı haritadan açarsın: bir şehre dokun, dükkân türünü seç. Her şehrin kirası,
+                müşterisi ve en iyi satan dükkânları farklıdır.
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                {ALL_SHOP_TEMPLATES.map((tpl) => {
-                  const totalCost =
-                    tpl.openingCost + tpl.decorationCost + newShopCashFloat;
-                  const selected = newShopType === tpl.shopType;
-                  return (
-                    <button
-                      key={tpl.shopType}
-                      type="button"
-                      data-testid={`shop-type-card-${tpl.shopType}`}
-                      onClick={() => setNewShopType(tpl.shopType)}
-                      className={`p-3 rounded-3xl border-2 text-center cursor-pointer active:scale-95 ${
-                        selected
-                          ? 'bg-amber-50 border-amber-500 shadow'
-                          : 'g-choice'
-                      }`}
-                    >
-                      <div className="text-4xl">{SHOP_EMOJI[tpl.shopType] ?? '🏪'}</div>
-                      <div className="text-sm font-extrabold text-[var(--g-ink)] mt-1">
-                        {tpl.nameTR}
-                      </div>
-                      <div className="text-sm tabular-nums text-amber-800 font-bold mt-0.5">
-                        {formatCurrency(tpl.openingCost + tpl.decorationCost)}
-                      </div>
-                      <div
-                        data-testid={`shop-type-hours-${tpl.shopType}`}
-                        className="text-[13px] tabular-nums text-[var(--g-muted)] font-semibold"
-                      >
-                        {shopHoursLabel(tpl.shopType)}
-                      </div>
-                      <div className="sr-only">
-                        Kira: {formatCurrency(tpl.dailyRentBase)}/g · Marj %
-                        {Math.round(tpl.defaultGrossMarginPct)} ·{' '}
-                        {tpl.specificMechanicTitleTR} · Min.{tpl.minStaffRequired}{' '}
-                        çalışan {totalCost}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="rounded-3xl bg-[var(--g-surface-2)] p-4 space-y-3">
-                <div className="font-extrabold text-[var(--g-ink)] text-base">
-                  {SHOP_EMOJI[selectedShopTemplateForNew.shopType] ?? '🏪'}{' '}
-                  {selectedShopTemplateForNew.nameTR}
-                </div>
-                <div className="text-sm text-[var(--g-ink)]">
-                  {selectedShopTemplateForNew.specificMechanicDescriptionTR}
-                </div>
-                <div className="text-sm text-[var(--g-ink)]">
-                  Açık saatler: <b className="tabular-nums">{shopHoursLabel(selectedShopTemplateForNew.shopType)}</b>
-                </div>
-                <div className="flex justify-between text-sm font-bold">
-                  <span>Toplam</span>
-                  <span className="tabular-nums text-amber-800">
-                    {formatCurrency(
-                      selectedShopTemplateForNew.openingCost +
-                        selectedShopTemplateForNew.decorationCost +
-                        newShopCashFloat
-                    )}
-                  </span>
-                </div>
-                <input
-                  data-testid="new-shop-name-input"
-                  type="text"
-                  placeholder={`Dükkân adı (örn: Merkez ${selectedShopTemplateForNew.nameTR})`}
-                  value={newShopCustomName}
-                  onChange={(e) => setNewShopCustomName(e.target.value)}
-                  className="w-full g-input text-sm"
-                />
-                <label className="block text-[13px] font-semibold text-[var(--g-muted)]">
-                  Kasaya başlangıç parası
-                  <NumberInput
-                    data-testid="new-shop-cash-float-input"
-                    
-                    min={0}
-                    max={500000}
-                    step={2000}
-                    value={newShopCashFloat}
-                    onChange={(e) =>
-                      setNewShopCashFloat(Math.max(0, Number(e.target.value) || 0))
-                    }
-                    className="g-card mt-1 w-full min-h-[48px] px-3 text-sm tabular-nums font-bold"
-                  />
-                </label>
-                <div data-testid="shop-opening-advice" className="g-card-soft p-3 space-y-1 text-sm text-[var(--g-ink)]">
-                  <div className="flex justify-between font-bold">
-                    <span>Önerilen işletme sermayesi</span>
-                    <span data-testid="shop-opening-recommended" className="tabular-nums text-amber-800">
-                      {formatCurrency(openingAdvice.recommendedWorkingCapital)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Açılıştan sonra elinde (kasa + cep)</span>
-                    <span data-testid="shop-opening-liquid" className="tabular-nums font-bold">
-                      {formatCurrency(openingAdvice.liquidAfterOpening)}
-                    </span>
-                  </div>
-                  <div data-testid="shop-opening-runway" className="text-[13px] font-semibold text-[var(--g-muted)]">
-                    İlk stok (~{formatCurrency(openingAdvice.firstStockCost)}), kira ve maaş düşünce yaklaşık{' '}
-                    {openingAdvice.runwayDays} gün dayanır.
-                  </div>
-                  {openingAdvice.ownerWorks && (
-                    <div data-testid="shop-opening-owner-note" className="text-[13px] font-semibold text-[var(--g-muted)]">
-                      İlk dükkânda sen çalışırsın (kapasite %{Math.round(OWNER_STAFF_CAPACITY * 100)}). Çalışanı sonradan{' '}
-                      {formatCurrency(FIRST_EMPLOYEE_HIRE_FEE_BUFE)} ile işe alırsın.
-                    </div>
-                  )}
-                </div>
-                {openingAdvice.belowRecommended && lowCashArmed && (
-                  <div
-                    data-testid="shop-opening-low-cash-warning"
-                    className="rounded-2xl bg-rose-50 border-2 border-rose-400 p-3 text-sm font-bold text-rose-800"
-                  >
-                    Dikkat: açılıştan sonra elinde önerilenin altında para kalacak. Stok alamazsan satış başlamaz ve kira
-                    kasayı eritir. Yine de açmak istiyorsan düğmeye bir kez daha bas.
-                  </div>
-                )}
+              {onGoToMap && (
                 <button
                   type="button"
-                  data-testid="confirm-open-shop-btn"
-                  onClick={() => {
-                    if (openingAdvice.belowRecommended && !lowCashArmed) {
-                      setLowCashArmedKey(openingKey);
-                      return;
-                    }
-                    setLowCashArmedKey(null);
-                    onOpenShop({
-                      shopType: newShopType,
-                      customName: newShopCustomName.trim() || undefined,
-                      initialCashFloat: newShopCashFloat,
-                    });
-                  }}
-                  className={`g-btn w-full ${openingAdvice.belowRecommended && lowCashArmed ? 'g-btn-danger' : 'g-btn-primary'}`}
+                  data-testid="shop-open-on-map-btn"
+                  onClick={onGoToMap}
+                  className="g-btn g-btn-primary w-full"
                 >
-                  {openingAdvice.belowRecommended && lowCashArmed
-                    ? 'Yine de aç'
-                    : `${selectedShopTemplateForNew.nameTR} aç`}
+                  Haritada şehir seç
                 </button>
-              </div>
+              )}
             </div>
           )}
 

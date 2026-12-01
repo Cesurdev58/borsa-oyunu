@@ -9,6 +9,8 @@
  * hem de kontrollü gün sonu kapanışıyla (closeCurrentDay / tickDay) koordine eder.
  */
 
+import { SHOP_PRICE_MAX_MULTIPLIER, SHOP_PRICE_MIN_MULTIPLIER } from '../data/gameBalance';
+import { finiteOr, invalidPlayerNumber, rejectedPlayerInput } from './InputGuards';
 import { defaultMilestones, sanitizeMilestones } from './Milestones';
 import { sanitizeAchievements } from './Achievements';
 import { buyPerk } from './PrestigeEngine';
@@ -1263,6 +1265,10 @@ export class SimulationEngine {
     message: string;
     order: PendingOrder | null;
   } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return OrderBookProcessor.placeOrder(this, params);
   }
 
@@ -1395,6 +1401,10 @@ export class SimulationEngine {
     commission?: number;
     slippageBps?: number;
   } {
+    {
+      const badInput = invalidPlayerNumber(sharesToBuy);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return OrderBookProcessor.buyStock(this, ticker, sharesToBuy);
   }
 
@@ -1413,6 +1423,10 @@ export class SimulationEngine {
     executionPrice?: number;
     commission?: number;
   } {
+    {
+      const badInput = invalidPlayerNumber(sharesToSell);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return OrderBookProcessor.sellStock(this, ticker, sharesToSell);
   }
 
@@ -1430,6 +1444,10 @@ export class SimulationEngine {
       initialCapacity?: number;
     }
   ): { success: boolean; message: string; company?: PlayerCompany } {
+    {
+      const badInput = invalidPlayerNumber([initialCapital, options]);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     this.notifyCritical('before-company');
     return PlayerCompanyActions.establishCompany(this, name, ticker, sector, initialCapital, options);
   }
@@ -1441,6 +1459,10 @@ export class SimulationEngine {
     success: boolean;
     message: string;
   } {
+    {
+      const badInput = invalidPlayerNumber(amount);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return PlayerCompanyActions.transferCapitalToCompany(this, amount);
   }
 
@@ -1465,6 +1487,10 @@ export class SimulationEngine {
     autoHireEnabled?: boolean;
     maxStorageUnits?: number;
   }): { success: boolean; message: string; capitalSpent: number } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return PlayerCompanyActions.configureCompanyOperations(this, params);
   }
 
@@ -1502,6 +1528,10 @@ export class SimulationEngine {
     netAmountTransferred: number;
     taxWithheld: number;
   } {
+    {
+      const badInput = invalidPlayerNumber(params.amount);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return PlayerCompanyActions.executeMoneyTransfer(this, params);
   }
 
@@ -1530,6 +1560,10 @@ export class SimulationEngine {
     message: string;
     loan: LoanContract | null;
   } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = BankLoanEngine.takeOutBankLoan(
       this.state,
       {
@@ -1629,6 +1663,10 @@ export class SimulationEngine {
     message: string;
     project: InvestmentProject | null;
   } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return PlayerCompanyActions.startCompanyInvestmentProject(this, params);
   }
 
@@ -1672,6 +1710,10 @@ export class SimulationEngine {
     cashProceeds: number;
     cashGenerated: number;
   } {
+    {
+      const badInput = invalidPlayerNumber([unitsToLiquidate, discountRatio]);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return PlayerCompanyActions.liquidateCompanyInventory(this, unitsToLiquidate, discountRatio);
   }
 
@@ -1707,7 +1749,12 @@ export class SimulationEngine {
     primaryShareIssueRatio: number = 0.35
   ): IPOExecutionResult {
     this.notifyCritical('before-ipo');
-    return PlayerCompanyActions.executeIPO(this, publicFloatRatio, discountRatio, primaryShareIssueRatio);
+    return PlayerCompanyActions.executeIPO(
+      this,
+      finiteOr(publicFloatRatio, 0.3),
+      finiteOr(discountRatio, 0.12),
+      finiteOr(primaryShareIssueRatio, 0.35)
+    );
   }
 
   /**
@@ -1718,7 +1765,11 @@ export class SimulationEngine {
     options?: { targetOwnershipPct?: number; useDebtFinancing?: boolean }
   ): TakeoverResult {
     this.notifyCritical('before-takeover');
-    return PlayerCompanyActions.executeHostileTakeover(this, ticker, options);
+    // Bozuk yüzde baştan %51'e çekilir: NaN "zaten sahibim" kontrolünü (pay >= hedef) atlatıyordu
+    const safeOptions = options
+      ? { ...options, targetOwnershipPct: finiteOr(options.targetOwnershipPct, 51) }
+      : options;
+    return PlayerCompanyActions.executeHostileTakeover(this, ticker, safeOptions);
   }
 
   // ============================================================================
@@ -1795,6 +1846,10 @@ export class SimulationEngine {
     /** Aynı açılış isteğinin tekrarını engelleyen kimlik (çift dokunuş) */
     requestId?: string;
   }): { success: boolean; message: string; shop?: ShopInstance; duplicate?: boolean; quote?: CityExpansionQuote } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.openShop(this.state, {
       shopType: params.shopType,
       customNameTR: params.customName,
@@ -1860,6 +1915,10 @@ export class SimulationEngine {
 
   /** Portföy yöneticisini aç/kapat, kenarda kalacak parayı ayarla. */
   public configureAutoInvest(params: { enabled?: boolean; reserve?: number }): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     return AutoInvestEngine.configureAutoInvest(this, params);
   }
 
@@ -1880,6 +1939,10 @@ export class SimulationEngine {
 
   /** İkinci el pazarı: dükkândaki bir malı alış maliyetinin altında hemen satar (engine/CityServices.ts). */
   public sellStockSecondHand(shopId: string, resourceId: string, units?: number): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(units);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = CityServices.sellShopStockSecondHand(this.state, shopId, resourceId, units);
     if (res.success) {
       this.recalculateFinancialsAndStages();
@@ -2038,6 +2101,10 @@ export class SimulationEngine {
     direction: 'TO_SHOP' | 'FROM_SHOP';
     amount: number;
   }): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.transferBetweenPersonalAndShopCash(
       this.state,
       {
@@ -2067,6 +2134,10 @@ export class SimulationEngine {
     autoReplenishEnabled?: boolean;
     marketingBudgetDaily?: number;
   }): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const ts = TradeAndShopEngine.ensureTradeUniverseState(this.state);
     const shop = ts.shops.find((s) => s.shopId === params.shopId);
     let targetStaffCount = params.targetStaffCount;
@@ -2088,7 +2159,8 @@ export class SimulationEngine {
         if (resDef && tpl && Number.isFinite(mult) && mult > 0) {
           const baseFair =
             resDef.baseMarketPrice * (1 + tpl.defaultGrossMarginPct / 100);
-          shop.sellingPrices[resId] = Number((baseFair * mult).toFixed(2));
+          const safeMult = Math.min(SHOP_PRICE_MAX_MULTIPLIER, Math.max(SHOP_PRICE_MIN_MULTIPLIER, mult));
+          shop.sellingPrices[resId] = Number((baseFair * safeMult).toFixed(2));
           resourceIdForPrice = resId;
           newSellingPrice = shop.sellingPrices[resId];
         }
@@ -2131,6 +2203,10 @@ export class SimulationEngine {
     order?: ProcurementOrder;
     shipment?: Shipment;
   } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.placeProcurementOrder(this.state, {
       supplierId: params.supplierId,
       resourceId: params.resourceId,
@@ -2173,6 +2249,10 @@ export class SimulationEngine {
     destinationId: string;
     periodDays?: number;
   }): { success: boolean; message: string; contract?: PurchaseContract } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.createPurchaseContract(this.state, {
       supplierId: params.supplierId,
       resourceId: params.resourceId,
@@ -2200,6 +2280,10 @@ export class SimulationEngine {
     message: string;
     productionOrder?: ProductionOrder;
   } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.executeRecipeProduction(this.state, {
       recipeId: params.recipeId,
       requestedBatches: params.batchesCount,
@@ -2243,6 +2327,10 @@ export class SimulationEngine {
     quantity: number;
     useOwnFleet?: boolean;
   }): { success: boolean; message: string; shipment?: Shipment } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.dispatchWarehouseToShopShipment(this.state, {
       warehouseId: params.sourceWarehouseId,
       shopId: params.destinationShopId,
@@ -2280,6 +2368,10 @@ export class SimulationEngine {
     sourceType?: 'WAREHOUSE' | 'SHOP';
     sourceId?: string;
   }): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     const res = TradeAndShopEngine.deliverToCommercialContract(
       this.state,
       params.contractId,
@@ -2302,6 +2394,10 @@ export class SimulationEngine {
     sector: SectorId;
     additionalCashCapital?: number;
   }): { success: boolean; message: string } {
+    {
+      const badInput = invalidPlayerNumber(params);
+      if (badInput) return rejectedPlayerInput(badInput);
+    }
     this.notifyCritical('before-incorporation');
     const res = TradeAndShopEngine.incorporateShopsIntoCompany(this.state, {
       companyName: params.companyName,

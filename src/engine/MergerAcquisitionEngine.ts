@@ -142,7 +142,10 @@ export class MergerAcquisitionEngine {
       };
     }
 
-    const cleanTargetPct = Math.max(51.0, Math.min(100.0, targetOwnershipPct));
+    // NaN/sonsuz yüzde %51'e düşer (eskiden NaN hisse adedine yol açıyordu)
+    const cleanTargetPct = Number.isFinite(targetOwnershipPct)
+      ? Math.max(51.0, Math.min(100.0, targetOwnershipPct))
+      : 51.0;
     const targetShares = Math.min(
       stock.totalShares,
       Math.floor(stock.totalShares * (cleanTargetPct / 100)) + (cleanTargetPct < 100 ? 1 : 0)

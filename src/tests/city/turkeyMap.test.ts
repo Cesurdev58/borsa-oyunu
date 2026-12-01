@@ -285,6 +285,22 @@ test('Panel (dükkânsız şehir): ekonomi, artı/eksi, gerçek maliyet ve "İlk
   assert.ok(!html.includes('aria-disabled'));
 });
 
+test('Panel: 8 dükkân türünden biri seçilir (varsayılan büfe); yeni kariyer şehir seçiminde seçici yok', () => {
+  const eng = richEngine();
+  const html = renderSheet(eng, 'trabzon');
+  assert.ok(html.includes('data-testid="city-shop-type-picker"'));
+  for (const t of Object.keys(SHOP_TEMPLATES)) assert.ok(html.includes(`data-testid="city-shop-type-${t}"`), t);
+  assert.match(html, /data-testid="city-shop-type-BUFE" aria-pressed="true"/);
+  assert.match(html, /data-testid="city-shop-type-OTOMOBIL_GALERISI" aria-pressed="false"/);
+  const start = renderToStaticMarkup(
+    React.createElement(CityInfoSheet, {
+      city: CITY_DEFINITIONS.trabzon, state: eng.getState(), formatCurrency: fmt,
+      onClose: noop, onGoToCity: noop, onOpenShop: noop, onStartHere: noop,
+    })
+  );
+  assert.ok(!start.includes('data-testid="city-shop-type-picker"'));
+});
+
 test('Panel: gösterilen maliyet motorun gerçekten düşeceği tutarla aynıdır', () => {
   const eng = richEngine(777003);
   const st = eng.getState();

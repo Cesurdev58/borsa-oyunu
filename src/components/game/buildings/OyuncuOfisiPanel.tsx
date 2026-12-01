@@ -43,6 +43,7 @@ export const OyuncuOfisiPanel: React.FC<BuildingDetailContentProps> = ({
   viewCityId,
   onChangeViewCity,
   onOpenCityService,
+  onGoToMap,
 }) => {
   const [managing, setManaging] = useState<{ shopId: string | null; tab?: NonNullable<typeof manageRequest>['tab'] } | null>(
     manageRequest ? { shopId: manageRequest.shopId, tab: manageRequest.tab } : null
@@ -109,6 +110,7 @@ export const OyuncuOfisiPanel: React.FC<BuildingDetailContentProps> = ({
             onBuyShopUpgrade={onBuyShopUpgrade}
             onFireShopManager={onFireShopManager}
             onSetShopManagerSweep={onSetShopManagerSweep}
+            onGoToMap={onGoToMap}
           />
         )}
 
@@ -123,7 +125,10 @@ export const OyuncuOfisiPanel: React.FC<BuildingDetailContentProps> = ({
             spendableCash={spendableCash}
             formatCurrency={formatCurrency}
             onPlaceProcurementOrder={onPlaceProcurementOrder!}
-            onManage={(shopId) => setManaging({ shopId })}
+            onManage={(shopId) =>
+              // Yeni dükkân (shopId null) artık haritadan açılır
+              shopId === null && onGoToMap ? onGoToMap() : setManaging({ shopId })
+            }
             cityFilter={resolveViewCity(state, viewCityId)}
           />
           {(state.tradeState?.shops.length ?? 0) > 0 && (

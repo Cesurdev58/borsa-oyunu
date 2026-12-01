@@ -12,6 +12,7 @@ import { SectorIcon, sectorLabel } from '../ui/SectorIcon';
 import { SECTOR_GUIDE, SECTOR_GUIDE_ORDER } from '../../../data/sectorGuide';
 import { effectiveCorporateTaxRate } from '../../../engine/TaxRules';
 import { PROGRESSION_RULES } from '../../../engine/ProgressionRules';
+import { maxCompanySalePrice } from '../../../data/gameBalance';
 import React, {
   useEffect,
   useState,
@@ -1131,11 +1132,17 @@ export const SirketMerkeziPanel: React.FC<BuildingDetailContentProps> = ({
               <NumberInput
                 
                 min={20}
+                max={maxCompanySalePrice(sectorCfg.unitPrice)}
                 step={10}
                 placeholder="Yeni birim satış fiyatı"
                 value={customSalePrice || ops.salePrice}
                 onChange={(e) =>
-                  setCustomSalePrice(Math.max(10, Number(e.target.value) || 10))
+                  setCustomSalePrice(
+                    Math.min(
+                      maxCompanySalePrice(sectorCfg.unitPrice),
+                      Math.max(10, Number(e.target.value) || 10)
+                    )
+                  )
                 }
                 className="min-h-[40px] px-3 rounded-xl bg-[var(--g-surface-2)] border border-[var(--g-line)] tabular-nums text-[var(--g-ink)]"
               />

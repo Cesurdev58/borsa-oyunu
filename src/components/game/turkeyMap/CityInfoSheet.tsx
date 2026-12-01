@@ -13,6 +13,11 @@ import { getCityPresence } from '../../../engine/CityMigration';
 import { cityIssueLabels, getCityOpeningQuote, getCityShopSummary } from '../../../engine/CityOpeningQuote';
 import type { SectorId } from '../../../models/market';
 import type { ShopType } from '../../../models/trade';
+import { SHOP_EMOJI } from '../ui/shopEmoji';
+import { getOpeningAdvice } from '../../../engine/ShopOnboarding';
+import { shopHoursLabel } from '../../../data/shopHours';
+
+const SHOP_TYPE_ORDER = Object.keys(SHOP_TEMPLATES) as ShopType[];
 
 const DIFFICULTY_LABEL: Record<CityDifficulty, string> = { EASY: 'Kolay', MEDIUM: 'Orta', HARD: 'Zor' };
 
@@ -68,17 +73,21 @@ export const CityInfoSheet: React.FC<CityInfoSheetProps> = ({
   const summary = getCityShopSummary(state, city.id);
   const issueLabels = cityIssueLabels(state, city.id);
   const hasShop = presence.shopCount > 0;
-  const quote = getCityOpeningQuote(state, city.id, 'BUFE', reservedCash);
+  // Oyuncu türü kendisi seçer (eskiden haritadan hep büfe açılıyordu)
+  const [shopType, setShopType] = useState<ShopType>('BUFE');
+  const quote = getCityOpeningQuote(state, city.id, shopType, reservedCash);
   const x = quote.expansion;
+  // Açılıştan sonra kaç gün dayanır, ilk dükkânda sahibi mi çalışır (eskiden Dükkân sekmesindeki açılış formundaydı)
+  const advice = getOpeningAdvice(state, shopType, quote.workingCash, reservedCash);
   // Rezervin altında kalınıyorsa engel yok: ilk basışta uyarı, aynı seçimle ikinci basışta açılır
   const [confirmedLow, setConfirmedLow] = useState(false);
-  useEffect(() => setConfirmedLow(false), [city.id]);
+  useEffect(() => setConfirmedLow(false), [city.id, shopType]);
   const askOpen = () => {
     if (x.needsSecondConfirmation && !confirmedLow) {
       setConfirmedLow(true);
       return;
     }
-    onOpenShop(city.id, 'BUFE');
+    onOpenShop(city.id, shopType);
   };
 
   // Aşağı sürükleyerek kapatma
@@ -242,6 +251,53 @@ export const CityInfoSheet: React.FC<CityInfoSheetProps> = ({
           </div>
         </div>
 
+        {/* Dükkân türü seçimi (yeni kariyer şehir seçiminde gösterilmez) */}
+        {!onStartHere && (
+          <div data-testid="city-shop-type-picker">
+            <div className="g-section-title mb-1">Hangi dükkânı açalım?</div>
+            <div className="grid grid-cols-2 gap-2">
+              {SHOP_TYPE_ORDER.map((t) => {
+                const tpl = SHOP_TEMPLATES[t];
+                const selected = t === shopType;
+                const bonus = city.shopBonuses[t] ?? 0;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    data-testid={`city-shop-type-${t}`}
+                    aria-pressed={selected}
+                    onClick={() => setShopType(t)}
+                    className={`rounded-2xl border-2 p-2.5 text-left active:scale-95 ${
+                      selected ? 'border-amber-500 bg-amber-50 shadow' : 'border-transparent g-card-soft'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-[26px] leading-none">{SHOP_EMOJI[t] ?? '🏪'}</span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-[14px] font-extrabold text-[var(--g-ink)]">{tpl.nameTR}</span>
+                        <span className="block text-[12px] tabular-nums font-bold text-amber-800">
+                          {formatCurrency(tpl.openingCost + tpl.decorationCost)}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="mt-1 flex justify-between text-[12px] text-[var(--g-muted)]">
+                      <span className="tabular-nums">{shopHoursLabel(t)}</span>
+                      {bonus !== 0 && (
+                        <span className={bonus > 0 ? 'font-bold text-emerald-700' : 'font-bold text-red-600'}>
+                          {bonus > 0 ? '+' : '−'}%{Math.abs(Math.round(bonus * 100))}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 text-[13px] text-[var(--g-ink)]" data-testid="city-shop-type-desc">
+              {SHOP_TEMPLATES[shopType].specificMechanicDescriptionTR}
+            </div>
+          </div>
+        )}
+
         {/* Gerçek açılış maliyeti */}
         <div ref={quoteRef} className="g-card-soft rounded-2xl p-3" data-testid="city-info-quote">
           <div className="g-section-title mb-1">{hasShop ? 'Yeni mağaza maliyeti' : 'İlk mağaza maliyeti'} ({quote.shopNameTR})</div>
@@ -265,6 +321,14 @@ export const CityInfoSheet: React.FC<CityInfoSheetProps> = ({
               <span>İlk mal teslimatı</span>
               <span data-testid="city-info-quote-delivery">{quote.estimatedDeliveryDays === null ? 'Teklif yok' : `~${quote.estimatedDeliveryDays} gün`}</span>
             </div>
+          </div>
+          <div className="mt-2 space-y-0.5 text-[13px] font-semibold text-[var(--g-muted)]" data-testid="city-info-advice">
+            <div data-testid="city-info-runway">
+              İlk stok, kira ve maaş düşünce paran {advice.runwayDays > 365 ? '1 yıldan uzun' : `yaklaşık ${advice.runwayDays} gün`} dayanır.
+            </div>
+            {advice.ownerWorks && (
+              <div data-testid="city-info-owner-note">İlk dükkânda sen çalışırsın; çalışanı sonra işe alırsın.</div>
+            )}
           </div>
           {x.logisticsNotesTR.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-[13px] text-[var(--g-muted)]" data-testid="city-info-logistics-notes">

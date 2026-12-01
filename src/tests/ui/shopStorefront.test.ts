@@ -128,6 +128,25 @@ test('Ekip & Geliştir ve Büyüme sekmeleri doğru kartları gösterir', () => 
   assert.doesNotMatch(buyume, /data-testid="shop-small-upgrades"/);
 });
 
+test('Büyüme: seviye yükseltme maliyeti görünür; yeni dükkân formu yok, haritaya yönlendirir', () => {
+  const eng = engineWithShop(2);
+  const shop = eng.getState().tradeState!.shops[0];
+  const cost = SHOP_TEMPLATES[shop.shopType].levelUpgradeCosts[shop.level - 1];
+  const html = renderPanel(eng, { initialActionTab: 'UPGRADE_SHOP', onGoToMap: noop });
+  assert.match(html, /data-testid="shop-level-upgrade-cost"/);
+  assert.ok(html.includes(fmt(cost)), `maliyet ${fmt(cost)} yazmalı`);
+  assert.doesNotMatch(html, /data-testid="shop-type-card-/);
+  assert.doesNotMatch(html, /data-testid="confirm-open-shop-btn"/);
+  assert.match(html, /data-testid="shop-open-on-map-btn"/);
+});
+
+test('Mal al: fiyat çubuğu kapalı gelir, yalnız "Değiştir" ile açılır (yanlışlıkla dokunma fiyatı değiştirmez)', () => {
+  const eng = engineWithShop(2);
+  const html = renderPanel(eng, { initialActionTab: 'ORDER_PRODUCT' });
+  assert.match(html, /data-testid="shop-price-edit-btn-/);
+  assert.doesNotMatch(html, /type="range"/);
+});
+
 test('Müşteri Karnesi: yıldız, unvan, bonuslar, 4 sütun ve yorumlar', () => {
   const eng = engineWithShop(6);
   const shop = eng.getState().tradeState!.shops[0];

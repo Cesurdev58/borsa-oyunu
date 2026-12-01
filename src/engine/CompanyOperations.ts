@@ -6,7 +6,7 @@
  * (CompanyEngine dosyasından ayrıldı; dış dünya hâlâ CompanyEngine.* üzerinden erişebilir.)
  */
 
-import { CAPEX_UNIT_MULTIPLIER } from '../data/gameBalance';
+import { CAPEX_UNIT_MULTIPLIER, maxCompanySalePrice } from '../data/gameBalance';
 import {
   SECTOR_CONFIGS,
 } from '../data/sectors';
@@ -136,26 +136,16 @@ export class CompanyOperations {
   } {
     const sectorCfg = SECTOR_CONFIGS[company.sector];
     let capitalSpent = 0;
+    let priceCapNote = '';
 
-    // Kurumsal Kredi Kullanımı (Eski çağrılarla geriye uyumluluk)
-    if (typeof params.borrowLoanAmount === 'number' && params.borrowLoanAmount > 0) {
-      const loan = Number(params.borrowLoanAmount.toFixed(2));
-      CompanyWallet.earn(company, loan);
-      company.capitalCash = company.financials.cash;
-      company.financials.longTermDebt = Number(
-        (company.financials.longTermDebt + loan).toFixed(2)
-      );
-      company.financials.totalLiabilities = Number(
-        (company.financials.shortTermDebt + company.financials.longTermDebt).toFixed(2)
-      );
-      company.financials.totalAssets = Number(
-        (
-          company.financials.cash +
-          company.financials.inventory +
-          company.financials.receivables +
-          company.financials.fixedAssets
-        ).toFixed(2)
-      );
+    // Eski "borrowLoanAmount" yolu kapatıldı (2026-12-01): kredi denetimi, faiz planı ve limit olmadan
+    // şirket kasasına istenen tutarı yazıyordu (taramada 1 katrilyon TL alındı). Şirket kredisi Banka'dan alınır.
+    if (typeof params.borrowLoanAmount === 'number' && params.borrowLoanAmount !== 0) {
+      return {
+        success: false,
+        message: 'Şirket kredisi Banka ekranından alınır.',
+        capitalSpent: 0,
+      };
     }
 
     if (typeof params.targetProductionCapacity === 'number') {
@@ -305,9 +295,22 @@ export class CompanyOperations {
         ? params.unitSellingPrice
         : params.unitSalePrice;
     if (typeof effectivePrice === 'number' && company.operations) {
-      const cleanPrice = Number(Math.max(10, effectivePrice).toFixed(2));
+      if (!Number.isFinite(effectivePrice) || effectivePrice <= 0) {
+        return {
+          success: false,
+          message: 'Satış fiyatı geçerli bir sayı olmalıdır.',
+          capitalSpent: 0,
+        };
+      }
+      const priceCap = maxCompanySalePrice(sectorCfg.unitPrice);
+      const cleanPrice = Number(
+        Math.min(priceCap, Math.max(10, effectivePrice)).toFixed(2)
+      );
       company.operations.salePrice = cleanPrice;
       company.financials.unitSellingPrice = cleanPrice;
+      if (effectivePrice > priceCap) {
+        priceCapNote = ` Satış fiyatı en çok ₺${priceCap.toLocaleString('tr-TR')} olabilir (sektör fiyatının 3 katı); fiyat buna ayarlandı.`;
+      }
     }
 
     if (
@@ -405,7 +408,7 @@ export class CompanyOperations {
 
     return {
       success: true,
-      message: `Şirket operasyonları güncellendi: ${company.staffCount} çalışan, ${company.productionCapacity} kapasite birimi, ₺${company.dailyRdBudget.toLocaleString('tr-TR')}/gün Ar-Ge.`,
+      message: `Şirket operasyonları güncellendi: ${company.staffCount} çalışan, ${company.productionCapacity} kapasite birimi, ₺${company.dailyRdBudget.toLocaleString('tr-TR')}/gün Ar-Ge.${priceCapNote}`,
       capitalSpent,
     };
   }

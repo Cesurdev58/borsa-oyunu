@@ -125,6 +125,23 @@ export const MARKET_REACH_BASE = 0.55;
 /** Fabrika kapasite yatırımının birim maliyet katsayısı (sektörün birim kapasite maliyeti × bu sayı). Eskiden 4. */
 export const CAPEX_UNIT_MULTIPLIER = 9;
 
+/**
+ * Şirket ürününün satış fiyatı tavanı: sektörün normal birim fiyatı × bu sayı.
+ * Eskiden üst sınır yoktu; fiyat 99999… yazılınca talep tabanı (%1 pay) yüzünden
+ * her gün binlerce ürün o fiyattan satılıyor, kasa 10^36 TL'ye çıkıyordu.
+ * 3 katta talep zaten neredeyse sıfırdır, normal oyunda bu sınıra takılınmaz.
+ */
+export const COMPANY_SALE_PRICE_MAX_MULTIPLIER = 3;
+
+/** Dükkân ürün fiyatı sınırları: adil fiyatın (piyasa fiyatı × (1 + dükkânın brüt marjı)) katı. Çubuk 0,8–1,6. */
+export const SHOP_PRICE_MIN_MULTIPLIER = 0.5;
+export const SHOP_PRICE_MAX_MULTIPLIER = 2;
+
+/** Sektörün normal birim fiyatına göre şirket satış fiyatının tavanı (TL). */
+export function maxCompanySalePrice(sectorUnitPrice: number): number {
+  return Math.round(Math.max(10, sectorUnitPrice) * COMPANY_SALE_PRICE_MAX_MULTIPLIER);
+}
+
 /** Şirket kurumlar vergisi dilimleri (günlük vergi öncesi kâr). İlk dilim ekonomideki temel orandır (%25). */
 export const CORPORATE_TAX_BRACKETS: { upToDaily: number; extraRate: number }[] = [
   { upToDaily: 150_000, extraRate: 0 },
